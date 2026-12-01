@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - A release is only called verified when its manifest is signed
 
 - **A release is only called verified when its manifest is signed:** `release-verify` answers `RELEASE_CONSISTENT` when the image only agrees with the manifest next to it; `require_signed_tag` without a signed manifest is refused, because a signed tag says nothing about the image.
 - **The SDK goes into an image at one commit:** the plan resolves the commit of HYDRA-UMC-SDK with those of the projects, and a build that would clone its default branch is refused (`HYDRA_UMC_REBUILDER_ALLOW_UNPINNED_SDK=1` does it on purpose). Tests.
