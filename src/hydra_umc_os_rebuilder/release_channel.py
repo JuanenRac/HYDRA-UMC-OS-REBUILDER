@@ -120,9 +120,13 @@ def verify_release(manifest: Path, image: Path, config: dict[str, Any], *, trust
         data = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as error:
         raise ReleaseError(f"cannot read {manifest}: {error}") from error
-    if data.get("format") != FORMAT:
+    if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise ReleaseError(f"{manifest.name} is not a {FORMAT} file")
-    if image.name != data.get("image") or image.stat().st_size != data.get("size") or file_sha256(image) != data.get("sha256"):
+    try:
+        matches = image.name == data.get("image") and image.stat().st_size == data.get("size") and file_sha256(image) == data.get("sha256")
+    except OSError as error:
+        raise ReleaseError(f"cannot read the image {image}: {error}") from error
+    if not matches:
         raise ReleaseError("the image does not match its release manifest (name, size or SHA-256)")
     checked = ["sha256"]
     key = trusted_key or str(options["trusted_key"])
