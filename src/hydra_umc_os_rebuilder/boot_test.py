@@ -99,6 +99,8 @@ def read_boot_log(text: str, config: dict[str, Any]) -> dict[str, Any]:
     best: tuple[int, str, str] | None = None
     for state, markers in (("ready", options["ready_markers"]), ("failed", options["failure_markers"])):
         for marker in markers:
+            if not str(marker):
+                continue  # an empty marker would be found at the first byte of any log, even an empty one
             at = text.find(str(marker))
             if at >= 0 and (best is None or at < best[0]):
                 best = (at, state, str(marker))

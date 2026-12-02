@@ -74,6 +74,8 @@ class ArtifactCache:
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             meta = {}
+        if not isinstance(meta, dict):
+            meta = {}  # a file that holds valid JSON of another shape is a damaged entry, not a crash
         if meta.get("tree_sha256") != tree_hash(entry / "payload"):
             shutil.rmtree(entry, ignore_errors=True)
             return None
@@ -100,9 +102,11 @@ class ArtifactCache:
         found: list[dict[str, Any]] = []
         for meta_file in sorted(self.directory.glob("*/*/entry.json")) if self.directory.is_dir() else []:
             try:
-                found.append(json.loads(meta_file.read_text(encoding="utf-8")))
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+            if isinstance(meta, dict) and isinstance(meta.get("project"), str) and isinstance(meta.get("commit"), str):
+                found.append(meta)
         return found
 
     def prune(self, *, keep: tuple[str, str] | None = None) -> list[tuple[str, str]]:
