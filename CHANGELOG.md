@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.1] - Hardening and fixes
 
 - **A build says clearly that what goes into the image is not signed:** the components are cloned at a commit hash and no signature is checked, so the build now starts with that warning (in the eight languages in the window). A profile built with `--require-signed` does not show it. Requiring signatures is not on yet.
 
