@@ -29,7 +29,7 @@ from . import __version__, i18n
 from .ecosystem_plan import EcosystemPlanEntry, fetch_ecosystem_plan
 from .firstboot_config import FirstBootConfig, WifiConfig
 from .ssh_hostkeys import HostKeyStore, make_policy
-from .image_builder import DEFAULT_PROJECT_TIMEOUT_SECONDS, BuildProgress, check_build_platform
+from .image_builder import DEFAULT_PROJECT_TIMEOUT_SECONDS, UNSIGNED_PHASE, BuildProgress, check_build_platform
 from .remote_install import remote_install_requirement, stale_work_dirs
 
 # Matches the real "[phase] detail" lines the remote build's own CLI
@@ -699,7 +699,8 @@ class RebuilderBridge(QObject):
     def _on_build_progress(self, update: BuildProgress) -> None:
         self._buildPhase = update.phase
         self._buildDetail = update.detail
-        line = f"[{update.phase}] {update.detail}" if update.phase else update.detail
+        detail = i18n.text(self._lang, "lbl_unsigned_components") if update.phase == UNSIGNED_PHASE else update.detail
+        line = f"[{update.phase}] {detail}" if update.phase else detail
         self._buildLog = [*self._buildLog, line]
         _GUI_LOGGER.info(line)
         self.buildProgressChanged.emit()

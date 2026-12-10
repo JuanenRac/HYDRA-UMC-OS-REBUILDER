@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **A build says clearly that what goes into the image is not signed:** the components are cloned at a commit hash and no signature is checked, so the build now starts with that warning (in the eight languages in the window). A profile built with `--require-signed` does not show it. Requiring signatures is not on yet.
+
 - **The READMEs state the measured test count:** the badge, the test section and the status table said 391 tests in the eight languages; the count measured by the runners is 486.
 
 - **A boot log is no longer judged by an empty marker, a damaged cache entry is a miss and a damaged release manifest is a refusal:** an empty string in `boot_test.ready_markers` or `boot_test.failure_markers` matched the first byte of any log, so every boot, even a silent one, was reported as ready (or failed); empty markers are now ignored. An entry of the artifact cache that held valid JSON of another shape (a list, a number) ended the lookup, the listing and the pruning with a traceback; it is now a miss and the entry is removed. A release manifest that was valid JSON but not an object, and a release image that was gone, ended `release-verify` with a traceback; both are now refusals that name the cause.

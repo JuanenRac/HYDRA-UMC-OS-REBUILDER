@@ -539,6 +539,13 @@ class ChrootEnvironment:
         return problems
 
 
+UNSIGNED_PHASE = "warning-unsigned"
+UNSIGNED_WARNING = (
+    "WARNING: the components of this image are NOT checked against a signature. They are cloned from GitHub at the commits of the plan; "
+    "whoever controls those repositories controls what runs on the device. Build from a signed profile (profile-build --require-signed) to fix what goes in."
+)
+
+
 def build_image(
     *,
     source: BaseImageSource,
@@ -555,6 +562,7 @@ def build_image(
     corpus_public_key: str | None = None,
     platform_commands: tuple[tuple[str, ...], ...] = (),
     layout: PartitionLayout = DEFAULT_LAYOUT,
+    signed_plan: bool = False,
 ) -> BuildResult:
     """The real end-to-end pipeline. `progress`, if given, is called with a
     BuildProgress at each real phase transition - never a fake percentage,
@@ -600,6 +608,10 @@ def build_image(
     def report(phase: str, detail: str = "") -> None:
         if progress is not None:
             progress(BuildProgress(phase, detail))
+
+    if not signed_plan:
+        # Said first, before an hour of work: what goes into this image is checked against a commit hash only, never against a signature.
+        report(UNSIGNED_PHASE, UNSIGNED_WARNING)
 
     # Everything before the first mount runs inside this guard: a bad first-boot setting is found
     # BEFORE an hour of downloading and installing, and a failed download, decompression or loop

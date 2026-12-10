@@ -350,6 +350,7 @@ def _cmd_profile_build(args: argparse.Namespace) -> int:
         grow_mb=args.grow_mb,
         public_image=args.public_image,
         compress=args.compress,
+        signed_plan=signed is not None,
     )
     if not result.ok:
         print(f"BUILD_FAILED error={result.error}", file=sys.stderr)
