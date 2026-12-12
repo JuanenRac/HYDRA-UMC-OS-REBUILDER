@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- **A build asks for a signed profile by default:** `profile-build` verifies the signature of its profile against the trusted key unless the bench mode is switched on on purpose, and `build-image` and the build window (the plan of the repositories, which no signature covers) refuse to start. The bench mode is `--allow-unsigned` or `HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED=1`, off by default; the refusal is written in the eight languages. Tests for the refusal and for both ways of turning the bench mode on.
+
 ## [0.4.1] - Hardening and fixes
 
 - **A build says clearly that what goes into the image is not signed:** the components are cloned at a commit hash and no signature is checked, so the build now starts with that warning (in the eight languages in the window). A profile built with `--require-signed` does not show it. Requiring signatures is not on yet.

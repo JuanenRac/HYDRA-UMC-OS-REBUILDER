@@ -94,8 +94,20 @@ def _cmd_config(args: argparse.Namespace) -> int:
     return 0
 
 
+UNSIGNED_BUILD_REFUSED = (
+    "an image is built from a signed profile: its components are not checked against any signature when they are planned from the repositories. "
+    "Freeze a profile, sign it (profile-freeze, profile-sign) and use profile-build; for a bench build on purpose give --allow-unsigned "
+    "(or set HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED=1)"
+)
+
+
 def _cmd_build_image(args: argparse.Namespace) -> int:
     from .image_builder import build_image, check_build_platform
+    from . import profile_signing
+
+    if not profile_signing.unsigned_allowed(getattr(args, "allow_unsigned", False)):
+        print(f"BUILD_BLOCKED reason={UNSIGNED_BUILD_REFUSED}", file=sys.stderr)
+        return 1
 
     check = check_build_platform()
     if not check.ok:
@@ -245,7 +257,7 @@ def _check_profile_signature(args: argparse.Namespace, manifest_path: Path) -> b
     """The bytes that were verified; None when no signature was asked for. Raises when one was asked for and fails."""
     from . import profile_signing
 
-    if not profile_signing.signature_required(args.require_signed):
+    if not profile_signing.signed_build_needed(args.require_signed, getattr(args, "allow_unsigned", False)):
         return None
     trusted = args.trusted_key or os.environ.get(profile_signing.TRUSTED_KEY_ENV, "")
     if not trusted:
@@ -398,6 +410,11 @@ def build_parser() -> argparse.ArgumentParser:
     config_parser.add_argument("--locale")
 
     build_parser_cmd = sub.add_parser("build-image", help="build a ready-to-flash .img (Linux/root only)")
+    build_parser_cmd.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        help="bench mode: build from the plan of the repositories, which no signature checks (or set HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED=1); off by default",
+    )
     build_parser_cmd.add_argument("--out", required=True, help="output .img path")
     build_parser_cmd.add_argument("--config", help=f"options file (else {build_config.CONFIG_ENV}); its platform section chooses the platform")
     build_parser_cmd.add_argument("--platform", choices=platforms.names(), help="build for this platform (default: the one of the configuration, cm5)")
@@ -536,7 +553,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--require-signed",
         action="store_true",
         help="refuse a profile manifest whose <manifest>.sig does not verify against the trusted key "
-        "(or set HYDRA_UMC_OS_REBUILDER_REQUIRE_SIGNED=1); off by default",
+        "(or set HYDRA_UMC_OS_REBUILDER_REQUIRE_SIGNED=1); this is already the default unless --allow-unsigned is given",
+    )
+    profile_build_parser.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        help="bench mode: build from a profile that is not signed (or set HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED=1); off by default",
     )
     profile_build_parser.add_argument(
         "--trusted-key", help="the public key (64 hexadecimal characters) or a file holding it; else HYDRA_UMC_OS_REBUILDER_PROFILE_PUBKEY"

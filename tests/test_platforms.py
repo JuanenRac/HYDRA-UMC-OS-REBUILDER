@@ -174,6 +174,7 @@ def test_the_command_refuses_a_platform_the_chosen_backend_cannot_build(tmp_path
 # ---- build-image chooses the base image by platform ----------------------------------------------------------------------------------------------------
 
 def _build(monkeypatch, capsys, *argv: str):
+    monkeypatch.setenv("HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED", "1")  # the bench mode: these tests are about the platform, not the signature
     from hydra_umc_os_rebuilder import image_builder
 
     calls: list[dict] = []

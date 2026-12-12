@@ -29,6 +29,7 @@ from . import __version__, i18n
 from .ecosystem_plan import EcosystemPlanEntry, fetch_ecosystem_plan
 from .firstboot_config import FirstBootConfig, WifiConfig
 from .ssh_hostkeys import HostKeyStore, make_policy
+from . import profile_signing
 from .image_builder import DEFAULT_PROJECT_TIMEOUT_SECONDS, UNSIGNED_PHASE, BuildProgress, check_build_platform
 from .remote_install import remote_install_requirement, stale_work_dirs
 
@@ -340,6 +341,11 @@ class RebuilderBridge(QObject):
         set the user already reviewed. A remote build discovers the plan again
         on the remote host."""
         if self._buildBusy:
+            return
+        if not profile_signing.unsigned_allowed():
+            self._buildLog = [i18n.text(self._lang, "lbl_build_unsigned_refused")]
+            _GUI_LOGGER.warning(self._buildLog[0])
+            self.buildLogChanged.emit()
             return
         if not self._projects:
             self._buildLog = [i18n.text(self._lang, "lbl_build_needs_refresh")]

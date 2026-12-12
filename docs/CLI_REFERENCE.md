@@ -152,8 +152,10 @@ A profile manifest decides which commit of which project goes into an image, so 
 hydra-umc-os-rebuilder --cli profile-keygen --private-out profile.key --public-out profile.pub
 hydra-umc-os-rebuilder --cli profile-sign --manifest cm5.json --key-file profile.key
 hydra-umc-os-rebuilder --cli profile-verify --manifest cm5.json --trusted-key profile.pub
-hydra-umc-os-rebuilder --cli profile-build --manifest cm5.json --out cm5.img --require-signed --trusted-key profile.pub
+hydra-umc-os-rebuilder --cli profile-build --manifest cm5.json --out cm5.img --trusted-key profile.pub
 ```
+
+A build verifies the signature of its profile by default. `profile-build` refuses a profile without a valid `.sig`, and `build-image` (the plan of the repositories, which no signature covers) and the build window refuse to start. The bench mode that builds anyway is off by default: `--allow-unsigned` on `profile-build` and `build-image`, or `HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED=1` (also the only way to open the build window). `--require-signed` stays as an explicit request and wins over the bench mode.
 
 `<manifest>.sig` holds an Ed25519 signature over the SHA-256 of the file's bytes. Keys are 64 hexadecimal characters in a file of their own (the private key is created readable by its owner only and is never overwritten; keep it out of any repository; a private key is read only from a file, never from text on the command line, and a key file that other accounts can read is refused). `--trusted-key` takes the public key itself or a file holding it; `HYDRA_UMC_OS_REBUILDER_PROFILE_PUBKEY` is the fallback. `--require-signed` is off by default (a profile frozen on the same machine needs no signature); `HYDRA_UMC_OS_REBUILDER_REQUIRE_SIGNED=1` turns it on everywhere. A changed file, a signature by another key or a missing signature stops the build before the platform check. A signed manifest is not rewritten by the build: the hashes of what landed go to `<manifest>.built.json`. Needs `pip install 'hydra-umc-os-rebuilder[signing]'`.
 

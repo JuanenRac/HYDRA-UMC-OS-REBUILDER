@@ -33,6 +33,7 @@ def _no_network(monkeypatch):
     monkeypatch.delenv("HYDRA_UMC_FIRSTBOOT_WIFI_PASSWORD", raising=False)
     monkeypatch.delenv("HYDRA_UMC_OS_REBUILDER_PROFILE_PUBKEY", raising=False)
     monkeypatch.delenv("HYDRA_UMC_OS_REBUILDER_REQUIRE_SIGNED", raising=False)
+    monkeypatch.setenv("HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED", "1")  # the bench mode, for the tests that are not about signatures
 
 
 def _plan(*names: str) -> EcosystemPlan:
@@ -514,3 +515,37 @@ def test_delta_create_and_apply_round_trip_and_refusals(tmp_path, capsys) -> Non
     assert code == 1 and err.startswith("DELTA_APPLY_FAILED")
     code, _, err = _run(capsys, "delta-create", "--base", str(tmp_path / "none"), "--target", str(target), "--store", str(tmp_path / "d2"), "--key-file", str(private))
     assert code == 1 and err.startswith("DELTA_CREATE_FAILED")
+
+
+def test_profile_build_without_a_signature_is_refused_unless_the_bench_mode_is_on(tmp_path, capsys, monkeypatch) -> None:
+    _ready_platform(monkeypatch)
+    monkeypatch.delenv("HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED", raising=False)
+    manifest = tmp_path / "p.json"
+    save_profile_manifest(freeze_profile(_plan("HYDRA-UMC-SERVER"), profile_name="bench"), manifest)
+    monkeypatch.setattr(image_builder, "build_image", lambda **_k: pytest.fail("the build must not start"))
+    code, _, err = _run(capsys, "profile-build", "--manifest", str(manifest), "--out", str(tmp_path / "x.img"))
+    assert code == 1
+    assert "BUILD_BLOCKED" in err
+    assert "no trusted public key" in err
+
+
+def test_profile_build_allow_unsigned_flag_and_environment_turn_the_bench_mode_on(tmp_path, capsys, monkeypatch) -> None:
+    _ready_platform(monkeypatch)
+    monkeypatch.delenv("HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED", raising=False)
+    manifest = tmp_path / "p.json"
+    save_profile_manifest(freeze_profile(_plan("HYDRA-UMC-SDK"), profile_name="bench"), manifest)
+    monkeypatch.setattr(image_builder, "build_image", _Recorder())
+    code, out, _ = _run(capsys, "profile-build", "--manifest", str(manifest), "--out", str(tmp_path / "x.img"), "--work-dir", str(tmp_path / "w"), "--allow-unsigned")
+    assert code == 0 and "BUILD_OK" in out
+    monkeypatch.setenv("HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED", "1")
+    code, out, _ = _run(capsys, "profile-build", "--manifest", str(manifest), "--out", str(tmp_path / "y.img"), "--work-dir", str(tmp_path / "w"))
+    assert code == 0 and "BUILD_OK" in out
+
+
+def test_build_image_from_the_plan_of_the_repositories_is_refused_unless_the_bench_mode_is_on(tmp_path, capsys, monkeypatch) -> None:
+    _ready_platform(monkeypatch)
+    monkeypatch.delenv("HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED", raising=False)
+    monkeypatch.setattr(main_module, "fetch_ecosystem_plan", lambda owner: pytest.fail("must not look at the network when refused"))
+    code, _, err = _run(capsys, "build-image", "--out", str(tmp_path / "x.img"))
+    assert code == 1
+    assert "BUILD_BLOCKED" in err and "--allow-unsigned" in err

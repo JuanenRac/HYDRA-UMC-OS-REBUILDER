@@ -6,8 +6,8 @@
 # A profile manifest decides exactly which commit of which project goes into an image. Anyone who can change the file
 # changes the image, so a profile may be signed: `<manifest>.sig` holds an Ed25519 signature over the SHA-256 of the
 # file's bytes, and `profile-build --require-signed` refuses a manifest whose signature does not verify against a public
-# key the operator trusts. Off by default (a profile frozen on the same machine needs no signature); the switch is
-# `--require-signed` or HYDRA_UMC_OS_REBUILDER_REQUIRE_SIGNED=1.
+# key the operator trusts. A signed profile is what a build asks for unless the bench mode is switched on on purpose:
+# `--allow-unsigned` or HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED=1 (off by default).
 #
 # Keys are raw 32-byte Ed25519 keys written as 64 hexadecimal characters in a file of their own. The private key never
 # goes into a command line or a repository. Needs the `cryptography` package (installed with the `signing` extra).
@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 
 REQUIRE_SIGNED_ENV = "HYDRA_UMC_OS_REBUILDER_REQUIRE_SIGNED"
+ALLOW_UNSIGNED_ENV = "HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED"
 TRUSTED_KEY_ENV = "HYDRA_UMC_OS_REBUILDER_PROFILE_PUBKEY"
 _DOMAIN = b"hydra-umc-os-rebuilder-profile/1\n"
 _HEX_KEY = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -129,3 +130,13 @@ def verify_manifest(manifest_path: Path, trusted_public_key: str) -> bytes:
 def signature_required(flag: bool = False) -> bool:
     """True when the switch is given or the environment asks for it (1, true, yes, on)."""
     return flag or os.environ.get(REQUIRE_SIGNED_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def unsigned_allowed(flag: bool = False) -> bool:
+    """True only when the bench mode was asked for on purpose: the switch or the environment (1, true, yes, on). Off by default."""
+    return flag or os.environ.get(ALLOW_UNSIGNED_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def signed_build_needed(require_flag: bool = False, allow_flag: bool = False) -> bool:
+    """A build verifies the signature of its profile unless the bench mode is on; an explicit request to require it always wins."""
+    return signature_required(require_flag) or not unsigned_allowed(allow_flag)
