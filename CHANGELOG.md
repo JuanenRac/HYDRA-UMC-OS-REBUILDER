@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **No workflow runs on a timer any more:** the scheduled triggers (and the notice sent to the central dashboard, where there was one) are removed, so GitHub Actions only works on the software of this repository when it changes or when a person starts it.
+
 - **A build asks for a signed profile by default:** `profile-build` verifies the signature of its profile against the trusted key unless the bench mode is switched on on purpose, and `build-image` and the build window (the plan of the repositories, which no signature covers) refuse to start. The bench mode is `--allow-unsigned` or `HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED=1`, off by default; the refusal is written in the eight languages. Tests for the refusal and for both ways of turning the bench mode on.
 
 ## [0.4.1] - Hardening and fixes
