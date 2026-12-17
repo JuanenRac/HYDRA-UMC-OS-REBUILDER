@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **The README is regenerated from its source:** the iOS app is listed as SwiftUI in the related repositories, in the eight languages.
+
 ## [0.4.1] - Hardening and fixes
 
 - **The shared tool lock no longer names the removed workflow:** `tools/shared_tools.lock.json` drops `dashboard-dispatch.yml`, which is not part of the repository any more.
