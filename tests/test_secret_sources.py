@@ -1,3 +1,5 @@
+# Copyright (C) 2026 JuanenRac (Electro Hobby 3D) <electrohobby3d@gmail.com>
+# GPL-3.0-or-later - see LICENSE
 """The first-boot passwords never have to be part of a command line: environment, standard input, remote build."""
 import io
 import json
