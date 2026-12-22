@@ -48,7 +48,7 @@ def _read_record(store: Path, raw: bytes | None = None) -> dict[str, Any]:
         data = json.loads((store / RECORD).read_bytes().decode("utf-8") if raw is None else raw.decode("utf-8"))
     except (OSError, ValueError) as error:
         raise GoldenError(f"cannot read the golden record in {store}: {error}") from error
-    if data.get("format") != FORMAT:
+    if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise GoldenError(f"{RECORD} is not a {FORMAT} file")
     return data
 
