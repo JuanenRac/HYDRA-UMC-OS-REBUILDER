@@ -6,6 +6,7 @@
 """The golden image kept on the host: signed with a throw-away key made by each test, never with a key of the project."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -91,3 +92,34 @@ def test_bad_inputs_are_refused_before_anything_is_written(setup, tmp_path: Path
     with pytest.raises(GoldenError):
         golden_image.register(tmp_path / "missing.img", store, "0.1.0", COMMIT, str(private))
     assert not store.exists()
+
+
+def test_an_unreadable_or_misshapen_record_is_a_refusal_not_a_crash(setup) -> None:
+    private, store, public_hex, image = setup
+    with pytest.raises(GoldenError):  # no record at all
+        golden_image.verify(store, public_hex)
+    store.mkdir()
+    record = store / "golden.json"
+    for content in (b"{not json", b"\xff\xfe", b"[]", b"7", b'{"format": "other/9"}'):
+        record.write_bytes(content)
+        with pytest.raises(GoldenError):
+            golden_image.verify(store, public_hex)
+        with pytest.raises(GoldenError):  # registering over it is refused the same way
+            golden_image.register(image, store, "0.2.0", COMMIT, str(private), replace=True)
+
+
+def test_a_record_that_names_a_file_outside_the_store_is_refused(setup, tmp_path: Path) -> None:
+    private, store, public_hex, image = setup
+    golden_image.register(image, store, "0.1.0", COMMIT, str(private))
+    record = store / "golden.json"
+    outside = tmp_path / "outside.img"
+    outside.write_bytes(b"known good image")
+    for name in ("", "../outside.img", "sub/golden-0.1.0.img", "missing.img"):
+        data = json.loads(record.read_text(encoding="utf-8"))
+        data["image"] = name
+        record.write_text(json.dumps(data), encoding="utf-8")
+        ed25519, _ = golden_image._ed25519()
+        key = ed25519.Ed25519PrivateKey.from_private_bytes(profile_signing._read_private_key(str(private)))
+        (store / "golden.json.sig").write_text(key.sign(golden_image._message(record)).hex() + "\n", encoding="utf-8")
+        with pytest.raises(GoldenError):
+            golden_image.verify(store, public_hex)

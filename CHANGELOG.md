@@ -6,6 +6,10 @@
 
 - The name and e-mail of the author are now in the file headers.
 
+### Fixed
+
+- **A golden record that is valid JSON of another shape is a refusal, not a traceback:** a `golden.json` holding a list or a number ended `verify` and a replacing `register` with an `AttributeError`; it is now refused as "not a golden image file". Tests for the unreadable, misshapen and wrong-format record and for a record that names an empty, nested, outside or missing image file.
+
 - **The shared project tool is refreshed:** `doctor` counts a CHANGELOG note written right under the version heading, and the ecosystem release check reports a clear problem when `repositories` is not a list.
 - **The README is regenerated from its source:** the iOS app is listed as SwiftUI in the related repositories, in the eight languages.
 
