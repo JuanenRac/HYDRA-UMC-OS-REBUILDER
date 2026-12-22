@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.2] - Malformed golden record is refused cleanly
 
 ### Changed
 
