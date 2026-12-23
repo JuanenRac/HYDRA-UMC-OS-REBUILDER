@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The screenshot of the README is taken again from the current window.
+
 ## [0.4.2] - Malformed golden record is refused cleanly
 
 ### Changed
