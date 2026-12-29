@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The README screenshots are taken again with the current interface.
 - The screenshot of the README is taken again from the current window.
 
 ## [0.4.2] - Malformed golden record is refused cleanly
