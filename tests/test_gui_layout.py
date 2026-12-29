@@ -13,12 +13,13 @@ os.environ.setdefault("QT_QUICK_BACKEND", "software")
 if sys.platform == "win32":
     os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "Fonts"))
 
-pytest.importorskip("PySide6.QtQml")
-
-from PySide6.QtCore import QRectF, QUrl  # noqa: E402
-from PySide6.QtGui import QGuiApplication, QWindow  # noqa: E402
-from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
-from PySide6.QtQuick import QQuickWindow  # noqa: E402,F401
+try:  # without PySide6, or without the graphics libraries of the system it loads, there is no window to measure
+    from PySide6.QtCore import QRectF, QUrl
+    from PySide6.QtGui import QGuiApplication, QWindow
+    from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6.QtQuick import QQuickWindow  # noqa: F401
+except ImportError as error:
+    pytest.skip(f"Qt Quick cannot be loaded here: {error}", allow_module_level=True)
 
 from hydra_umc_os_rebuilder import qt_gui  # noqa: E402
 
