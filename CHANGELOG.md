@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Window: the public image option wraps instead of pushing the Build Image column past its edge, and the host key fingerprint hint is shown above its field instead of being cut inside it. A test loads the window in the eight languages and fails when something leaves its column or a label is cut.
+
 - READMEs: the safety note says which real machines motion commands have moved (a 3D printer and a pick and place machine, not a CNC or a laser).
 
 ### Changed

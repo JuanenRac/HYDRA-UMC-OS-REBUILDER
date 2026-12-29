@@ -101,6 +101,7 @@ ApplicationWindow {
     }
 
     component SectionPanel: Rectangle {
+        objectName: "sectionPanel"
         color: window.panel
         radius: 16
         border.width: 1
@@ -243,7 +244,7 @@ ApplicationWindow {
 
     component GameCheck: CheckBox {
         id: gameCheck
-        implicitHeight: 30
+        implicitHeight: Math.max(30, contentItem.implicitHeight + 6)
         hoverEnabled: true
         indicator: Rectangle {
             implicitWidth: 19
@@ -767,13 +768,14 @@ ApplicationWindow {
                                 GameField { id: remoteKeyPathField; Layout.fillWidth: true; placeholderText: ui("lbl_remote_key_path") }
                                 GameButton { text: ui("browse_button"); accent: "#265c89"; onClicked: remoteKeyDialog.open() }
                             }
-                            GameField { id: remoteFingerprintField; Layout.fillWidth: true; placeholderText: ui("lbl_remote_host_fingerprint") }
+                            LabelText { text: ui("lbl_remote_host_fingerprint"); color: window.textMuted; font.pixelSize: 10; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                            GameField { id: remoteFingerprintField; Layout.fillWidth: true; placeholderText: "SHA256:..." }
                             GameField { id: remoteKeyPassphraseField; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: ui("lbl_remote_key_passphrase") }
                         }
                         GameField { id: remotePasswordField; visible: window.remoteAuthMethod === "password"; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: ui("lbl_remote_password") }
                     }
 
-                    GameCheck { id: publicImageCheck; text: ui("lbl_public_image"); checked: false }
+                    GameCheck { id: publicImageCheck; text: ui("lbl_public_image"); checked: false; Layout.fillWidth: true }
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
