@@ -14,7 +14,9 @@
 # =============================================================================
 import argparse
 import os
+import re
 import sys
+import time
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -43,6 +45,8 @@ def main() -> int:
     parser.add_argument("--out", default=str(HERE / "images" / "screenshots"))
     out = Path(parser.parse_args().out)
     out.mkdir(parents=True, exist_ok=True)
+    # the picture shows the version of this checkout, not the one of a copy installed on this computer
+    qt_gui.__version__ = re.search(r'(?m)^version = "([^"]+)"', (HERE / "pyproject.toml").read_text(encoding="utf-8")).group(1)
     app = QGuiApplication.instance() or QGuiApplication(sys.argv)
     engine = QQmlApplicationEngine()
     bridge = qt_gui.RebuilderBridge(Path("rebuilder.log"))
@@ -60,6 +64,7 @@ def main() -> int:
     root.setProperty("buildTarget", "local")   # the form of this computer: the one of the remote host starts with the address of the real CM5
     for _ in range(20):
         app.processEvents()
+        time.sleep(0.02)  # the buttons fade to their new colour
     path = out / "overview.png"
     image = root.grabWindow()
     image.save(str(path))
