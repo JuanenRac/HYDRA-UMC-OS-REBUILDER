@@ -31,7 +31,7 @@ from .firstboot_config import FirstBootConfig, WifiConfig
 from .ssh_hostkeys import HostKeyStore, make_policy
 from . import profile_signing
 from .image_builder import DEFAULT_PROJECT_TIMEOUT_SECONDS, UNSIGNED_PHASE, BuildProgress, check_build_platform
-from .remote_install import remote_install_requirement, stale_work_dirs
+from .remote_install import cleanup_command, remote_install_requirement, stale_work_dirs
 
 # Matches the real "[phase] detail" lines the remote build's own CLI
 # progress() printer emits (main.py's _cmd_build_image) - see
@@ -357,6 +357,12 @@ class RebuilderBridge(QObject):
         else:
             self._start_local_build(options)
 
+    def _reviewed_plan(self):
+        """The plan the Status tab discovered and the person reviewed, the same for a local and a remote build."""
+        from .ecosystem_plan import EcosystemPlan
+
+        return EcosystemPlan(entries=tuple(self._projects), discovery_errors=tuple(self._discoveryErrors), sdk_commit_sha=self._sdkCommitSha)
+
     def _start_local_build(self, options: dict) -> None:
         if not self._platformCheck.ok:
             return
@@ -368,14 +374,12 @@ class RebuilderBridge(QObject):
         self.buildLogChanged.emit()
         self.buildProgressChanged.emit()
 
-        plan_entries = list(self._projects)
-        plan_errors = list(self._discoveryErrors)
+        plan = self._reviewed_plan()
         output_path = options.get("outputPath") or ""
         firstboot = self._firstboot_config_from_options(options)
         public_image = bool(options.get("publicImage"))
 
         def worker() -> None:
-            from .ecosystem_plan import EcosystemPlan
             from .image_builder import KNOWN_BASE_IMAGES, ImageBuildError, build_image
 
             def progress(update: BuildProgress) -> None:
@@ -384,7 +388,6 @@ class RebuilderBridge(QObject):
             try:
                 out_path = Path(output_path) if output_path else Path("hydra-umc-cm5.img")
                 work_dir = Path.home() / ".hydra_umc_os_rebuilder" / "build-work"
-                plan = EcosystemPlan(entries=tuple(plan_entries), discovery_errors=tuple(plan_errors))
                 result = build_image(
                     source=KNOWN_BASE_IMAGES[0],
                     plan=plan,
@@ -432,13 +435,9 @@ class RebuilderBridge(QObject):
         # exactly that profile (profile-build) instead of discovering the ecosystem again.
         profile_json: str | None = None
         try:
-            from .ecosystem_plan import EcosystemPlan
             from .profile_manifest import freeze_profile, to_json
 
-            reviewed = EcosystemPlan(
-                entries=tuple(self._projects), discovery_errors=tuple(self._discoveryErrors), sdk_commit_sha=self._sdkCommitSha,
-            )
-            profile_json = json.dumps(to_json(freeze_profile(reviewed, profile_name="remote-build")))
+            profile_json = json.dumps(to_json(freeze_profile(self._reviewed_plan(), profile_name="remote-build")))
             install_requirement = remote_install_requirement(__version__)
         except Exception as exc:  # a plan that cannot be frozen, or a copy that cannot be pinned, is not built remotely
             self._buildBusy = False
@@ -615,7 +614,10 @@ class RebuilderBridge(QObject):
                 stale_paths = stale_work_dirs(stale, work_base) if stale else []
                 if stale_paths:
                     emit_line(f"[connect] removing {len(stale_paths)} real stale work dir(s) from a previous run: {', '.join(stale_paths)}")
-                    run(f"sudo rm -rf -- {' '.join(shlex.quote(p) for p in stale_paths)}", check=False)
+                    for stale_path in stale_paths:
+                        kept = run(cleanup_command(stale_path), check=False, timeout=300)
+                        if kept:
+                            emit_line(f"[connect] {kept}")
 
                 remote_tmp = run(f"mktemp -d --tmpdir={shlex.quote(work_base)} hydra-umc-os-rebuilder-build.XXXXXXXXXX")
                 emit_line(f"[connect] {username}@{host}: Linux, sudo OK, workdir {remote_tmp}")
@@ -644,6 +646,10 @@ class RebuilderBridge(QObject):
                     f"--out {shlex.quote(remote_img)} --work-dir {shlex.quote(remote_work)} "
                     f"--project-timeout-seconds {project_timeout_seconds!r}"
                 )
+                # The window sends a profile it has just frozen, which nobody signed; buildImage() only gets here when unsigned builds
+                # are allowed on this computer, and that choice has to be said to the remote host, whose environment does not have it.
+                if profile_signing.unsigned_allowed():
+                    cli += " --allow-unsigned"
                 if firstboot_args:
                     cli += " " + " ".join(firstboot_args)
 
@@ -694,8 +700,11 @@ class RebuilderBridge(QObject):
                         try:
                             # the build ran with sudo, so its files belong to root: remove them with sudo,
                             # quote the path, and wait for the command to finish
-                            _stdin, _stdout, _stderr = client.exec_command(f"sudo -n rm -rf -- {shlex.quote(remote_tmp)}")
+                            _stdin, _stdout, _stderr = client.exec_command(cleanup_command(remote_tmp))
+                            kept = _stdout.read().decode("utf-8", errors="replace").strip()
                             _stdout.channel.recv_exit_status()
+                            if kept:
+                                emit_line(kept)
                         except Exception:  # pragma: no cover - best-effort cleanup, a failed rm here never hides the real build result already emitted above
                             pass
                     client.close()

@@ -15,7 +15,9 @@ import argparse
 from dataclasses import replace
 import json
 import os
+import signal
 import sys
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -642,7 +644,20 @@ def refuse_secret_arguments(args: argparse.Namespace, config: dict | None = None
     return REFUSAL_TEXT
 
 
+def _stop_cleanly(signum: int, _frame: object) -> None:
+    """A termination or a closed SSH session ends the build through its `finally` blocks, which unmount the image."""
+    raise SystemExit(128 + signum)
+
+
+def _install_stop_handlers() -> None:
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        if number is not None and threading.current_thread() is threading.main_thread():
+            signal.signal(number, _stop_cleanly)
+
+
 def main(argv: list[str] | None = None) -> int:
+    _install_stop_handlers()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
