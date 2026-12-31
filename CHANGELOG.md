@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The README files in the eight languages state the current number of automated tests, 498.
+
 ## [0.4.3] - Window builds work and the remote clean-up is safe
 
 ### Fixed
