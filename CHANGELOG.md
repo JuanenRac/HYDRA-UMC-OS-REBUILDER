@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The remote clean-up can no longer delete the devices of the machine:** a work folder is removed only when no build uses it, after unmounting what is under it, and never across file systems. A build that is terminated, or loses its session, unmounts the image. Tried with stand-in commands only.
+- **The local build from the window keeps the SDK commit:** every project that uses the SDK stopped the build.
+- **The remote build from the window no longer always ends blocked:** it now says to the remote host that this is an unsigned bench build, as the window already requires on this computer.
+
 - Window: the public image option wraps instead of pushing the Build Image column past its edge, and the host key fingerprint hint is shown above its field instead of being cut inside it. A test loads the window in the eight languages and fails when something leaves its column or a label is cut.
 
 - READMEs: the safety note says which real machines motion commands have moved (a 3D printer and a pick and place machine, not a CNC or a laser).

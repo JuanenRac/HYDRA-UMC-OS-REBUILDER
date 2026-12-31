@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 
 REPO_URL = "https://github.com/JuanenRac/HYDRA-UMC-OS-REBUILDER.git"
 REF_ENV = "HYDRA_UMC_REBUILDER_REMOTE_REF"
@@ -67,3 +68,29 @@ def stale_work_dirs(listing: str, work_base: str) -> list[str]:
         if directory == base and _STALE_NAME.match(name):
             found.append(line)
     return found
+
+
+# Removes one work folder of a remote build, as root. A build that was killed leaves the /dev, /proc and /sys of the host mounted under its
+# folder: a plain `rm -rf` walks into them and deletes the device nodes of the machine. So the folder is removed only when no process uses it
+# and nothing is mounted under it any more, and `rm` never crosses into another file system.
+_CLEANUP_SCRIPT = r"""
+set -u
+d=$1
+table=${2:-/proc/self/mountinfo}
+case "$d" in */hydra-umc-os-rebuilder-build.*) ;; *) echo "CLEANUP=REFUSED $d is not a work folder of this tool"; exit 2 ;; esac
+[ -d "$d" ] || exit 0
+d=$(cd "$d" && pwd -P) || exit 2
+command -v pgrep >/dev/null 2>&1 || { echo "CLEANUP=KEPT $d: pgrep is missing, so a running build cannot be ruled out"; exit 4; }
+if pgrep -f -- "$d/" >/dev/null 2>&1; then echo "CLEANUP=KEPT $d: a build is still using it"; exit 4; fi
+[ -r "$table" ] || { echo "CLEANUP=KEPT $d: the mount table cannot be read"; exit 3; }
+mounted() { awk -v d="$d/" 'index($5, d) == 1 { print $5 }' "$table"; }
+for m in $(mounted | sort -r); do umount "$m"; done
+if [ -n "$(mounted)" ]; then echo "CLEANUP=KEPT $d: something is still mounted under it; restart that machine and remove it then"; exit 3; fi
+for l in $(losetup -a 2>/dev/null | grep -F "($d/" | cut -d: -f1); do losetup -d "$l"; done
+rm -rf --one-file-system -- "$d"
+"""
+
+
+def cleanup_command(path: str) -> str:
+    """The command that removes the work folder `path` on the remote host; it says `CLEANUP=...` when it keeps it."""
+    return f"sudo -n sh -c {shlex.quote(_CLEANUP_SCRIPT)} sh {shlex.quote(path)}"
