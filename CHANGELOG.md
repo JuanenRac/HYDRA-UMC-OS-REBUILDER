@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.3] - Window builds work and the remote clean-up is safe
+
 ### Fixed
 
 - **The remote clean-up can no longer delete the devices of the machine:** a work folder is removed only when no build uses it, after unmounting what is under it, and never across file systems. A build that is terminated, or loses its session, unmounts the image. Tried with stand-in commands only.
