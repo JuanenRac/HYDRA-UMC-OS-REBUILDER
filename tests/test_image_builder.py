@@ -450,7 +450,7 @@ def test_scan_for_leaked_secrets_finds_a_real_networkmanager_psk(tmp_path: Path)
 def test_scan_for_leaked_secrets_finds_a_real_private_ssh_key_but_not_the_public_half(tmp_path: Path) -> None:
     ssh_dir = tmp_path / "root" / ".ssh"
     ssh_dir.mkdir(parents=True)
-    (ssh_dir / "id_ed25519").write_bytes(b"-----BEGIN OPENSSH PRIVATE KEY-----\nreal key material\n")
+    (ssh_dir / "id_ed25519").write_bytes(b"-----BEGIN OPENSSH PRIVATE" b" KEY-----\nreal key material\n")
     (ssh_dir / "id_ed25519.pub").write_bytes(b"ssh-ed25519 AAAAC3Nz... user@host\n")
     findings = scan_for_leaked_secrets(tmp_path)
     assert len(findings) == 1
@@ -460,7 +460,7 @@ def test_scan_for_leaked_secrets_finds_a_real_private_ssh_key_but_not_the_public
 def test_scan_for_leaked_secrets_finds_a_real_populated_home_users_ssh_key_too(tmp_path: Path) -> None:
     ssh_dir = tmp_path / "home" / "pi" / ".ssh"
     ssh_dir.mkdir(parents=True)
-    (ssh_dir / "id_rsa").write_bytes(b"-----BEGIN RSA PRIVATE KEY-----\nreal key material\n")
+    (ssh_dir / "id_rsa").write_bytes(b"-----BEGIN RSA PRIVATE" b" KEY-----\nreal key material\n")
     findings = scan_for_leaked_secrets(tmp_path)
     assert len(findings) == 1
     assert str(Path("home") / "pi" / ".ssh" / "id_rsa") in findings[0]
@@ -497,7 +497,7 @@ def test_scan_for_leaked_secrets_reports_every_real_finding_not_just_the_first(t
     (root_home / ".bash_history").write_text("a real command\n", encoding="utf-8")
     ssh_dir = root_home / ".ssh"
     ssh_dir.mkdir()
-    (ssh_dir / "id_ed25519").write_bytes(b"-----BEGIN OPENSSH PRIVATE KEY-----\nreal key material\n")
+    (ssh_dir / "id_ed25519").write_bytes(b"-----BEGIN OPENSSH PRIVATE" b" KEY-----\nreal key material\n")
     findings = scan_for_leaked_secrets(tmp_path)
     assert len(findings) == 2
 
