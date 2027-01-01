@@ -5,6 +5,11 @@
 - The README files in the eight languages state the current number of automated tests, 520.
 - The signed build (`profile-build`) takes the same platform, options-file and corpus options as `build-image`.
 - The window has a field for the extra space of the image and shows the fingerprint field with password authentication too.
+- A frozen profile records the platform and the base image (`profile-freeze` takes the platform options); the signature covers them and `profile-build` stops when an option says otherwise.
+- An installer that fails on the first boot is also tried again on each later boot, until it succeeds.
+- The build checks that the extra space asked for the image fits in the work folder before downloading.
+- A public image is refused when it holds SSH host keys, a machine identifier or files with credentials (`.netrc`, `.git-credentials`, `.npmrc` with a token, the GitHub CLI hosts file).
+- The window no longer fills in an address and an account of a particular machine for a remote build.
 - The first boot writes what each step did to `hydra-firstboot.log` on the boot partition and tries a failing installer three times.
 
 ### Fixed

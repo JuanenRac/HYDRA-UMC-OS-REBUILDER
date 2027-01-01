@@ -184,6 +184,49 @@ def _sh_quote(value: str) -> str:
     return "'" + value.replace("'", "'\\''") + "'"
 
 
+PENDING_INSTALLERS = "/var/lib/hydra-umc/firstboot-pending"
+RETRY_SCRIPT = "/usr/local/sbin/hydra-firstboot-retry"
+RETRY_UNIT = "/etc/systemd/system/hydra-firstboot-retry.service"
+
+
+def _retry_on_next_boot() -> list[str]:
+    """The installers that failed three times stay in a list, and a unit tries them again on each boot until the list is empty."""
+    return [
+        'if [ -s "$PENDING" ]; then',
+        f"cat > {RETRY_SCRIPT} <<'RETRY'",
+        "#!/bin/bash",
+        "BOOT=/boot/firmware; [ -d \"$BOOT\" ] || BOOT=/boot",
+        'LOG="$BOOT/hydra-firstboot.log"',
+        f"PENDING={PENDING_INSTALLERS}",
+        ': > "$PENDING.new"',
+        "while read -r name; do",
+        f'  {INSTALLER_DIRECTORY}/"$name" --apply </dev/null; status=$?',
+        '  if [ "$status" -eq 0 ]; then echo "ok $name (on a later boot)" >> "$LOG"; else echo "FAILED($status) $name (on a later boot)" >> "$LOG"; echo "$name" >> "$PENDING.new"; fi',
+        'done < "$PENDING"',
+        'mv "$PENDING.new" "$PENDING"',
+        '[ -s "$PENDING" ] || { rm -f "$PENDING"; systemctl disable hydra-firstboot-retry.service; }',
+        "exit 0",
+        "RETRY",
+        f"chmod 755 {RETRY_SCRIPT}",
+        f"cat > {RETRY_UNIT} <<'UNIT'",
+        "[Unit]",
+        "Description=HYDRA-UMC installers that failed on the first boot",
+        "Wants=network-online.target",
+        "After=network-online.target",
+        f"ConditionPathExists={PENDING_INSTALLERS}",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        f"ExecStart={RETRY_SCRIPT}",
+        "",
+        "[Install]",
+        "WantedBy=multi-user.target",
+        "UNIT",
+        "systemctl enable hydra-firstboot-retry.service; note $? retry-on-next-boot",
+        "fi",
+    ]
+
+
 def build_firstrun_script(config: FirstBootConfig) -> str:
     """Real `firstrun.sh` content, structured the same way Raspberry Pi
     Imager's own generated script is: a flat, `set +e` sequence of
@@ -284,10 +327,14 @@ def build_firstrun_script(config: FirstBootConfig) -> str:
             "    sleep 20",
             "  done",
             '  note "$status" "$name"',
+            '  [ "$status" -eq 0 ] || echo "$name" >> "$PENDING"',
             "}",
+            f"PENDING={PENDING_INSTALLERS}",
+            'mkdir -p "$(dirname "$PENDING")"; rm -f "$PENDING"',
         ]
         for name in config.run_installers:
             lines.append(f"run_installer {name}")
+        lines += _retry_on_next_boot()
 
     lines += [
         "",

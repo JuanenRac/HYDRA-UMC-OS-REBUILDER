@@ -5,9 +5,14 @@
 # =============================================================================
 from __future__ import annotations
 
+import argparse
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+
+from hydra_umc_os_rebuilder import main as main_module
+from hydra_umc_os_rebuilder.platforms import PlatformError
 
 from hydra_umc_os_rebuilder.ecosystem_plan import EcosystemPlan, EcosystemPlanEntry
 from hydra_umc_os_rebuilder.profile_manifest import (
@@ -223,3 +228,17 @@ def test_sdk_commit_survives_freeze_json_round_trip_and_plan_conversion() -> Non
     older.pop("sdk_commit_sha")
     assert from_json(older).sdk_commit_sha is None
 
+
+
+def test_the_platform_and_base_image_of_a_profile_survive_updates_and_cannot_be_overridden(tmp_path: Path) -> None:
+    base = replace(freeze_profile(_plan(_entry("A")), profile_name="p"), platform="jetson", base_image_url="https://example.org/os.img.xz", base_image_sha256="c" * 64)
+    path = tmp_path / "profile.json"
+    save_profile_manifest(set_required_resources(base, "A", ("dist/index.html",)), path)
+    reloaded = load_profile_manifest(path)
+    assert (reloaded.platform, reloaded.base_image_url, reloaded.base_image_sha256) == ("jetson", base.base_image_url, "c" * 64)
+
+    args = argparse.Namespace(platform=None, base_image_url=None, base_image_sha256=None)
+    main_module._apply_profile_target(args, reloaded)
+    assert (args.platform, args.base_image_url, args.base_image_sha256) == ("jetson", base.base_image_url, "c" * 64)
+    with pytest.raises(PlatformError, match="--base-image-sha256"):
+        main_module._apply_profile_target(argparse.Namespace(platform=None, base_image_url=None, base_image_sha256="d" * 64), reloaded)

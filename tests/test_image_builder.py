@@ -1147,3 +1147,21 @@ def test_build_image_runs_the_commands_of_the_platform_in_the_chroot_and_stops_a
     assert "platform" in phases and "secret-scan" not in phases
     chroot_calls = [c for c in run_calls if c and c[0] == "chroot"]
     assert not any("systemctl" in c for c in chroot_calls), "nothing runs after the command that failed"
+
+
+def test_a_public_image_is_refused_for_host_keys_a_machine_id_and_credential_files(tmp_path: Path) -> None:
+    (tmp_path / "etc" / "ssh").mkdir(parents=True)
+    (tmp_path / "etc" / "ssh" / "ssh_host_ed25519_key").write_text("x")
+    (tmp_path / "etc" / "machine-id").write_text("0123456789abcdef\n")
+    home = tmp_path / "home" / "builder"
+    (home / ".config" / "gh").mkdir(parents=True)
+    for name in (".netrc", ".git-credentials", ".config/gh/hosts.yml"):
+        (home / name).write_text("x")
+    (home / ".npmrc").write_text("//registry.example.org/:_authToken=x\n")
+    found = "\n".join(scan_for_leaked_secrets(tmp_path, public_image=True)).replace("\\", "/")
+    for name in ("ssh_host_ed25519_key", "machine-id", ".netrc", ".git-credentials", "hosts.yml", ".npmrc"):
+        assert name in found, name
+    (home / ".npmrc").write_text("fund=false\n")
+    (tmp_path / "etc" / "machine-id").write_text("uninitialized\n")
+    found = "\n".join(scan_for_leaked_secrets(tmp_path, public_image=True))
+    assert ".npmrc" not in found and "machine-id" not in found

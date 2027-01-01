@@ -37,7 +37,10 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from . import platforms
 from .ecosystem_plan import EcosystemPlan, EcosystemPlanEntry
+
+TARGET_FIELDS = ("platform", "base_image_url", "base_image_sha256")
 
 
 class ProfileManifestError(ValueError):
@@ -73,6 +76,11 @@ class ProfileManifest:
     # built against inside the image (None: an older manifest, or the
     # SDK commit could not be resolved when the profile was frozen).
     sdk_commit_sha: str | None = None
+    # What the image is built for and from (None: an older manifest, which takes them from the command line and the options file). Being in the
+    # manifest, they are covered by its signature.
+    platform: str | None = None
+    base_image_url: str | None = None
+    base_image_sha256: str | None = None
 
     def entry(self, name: str) -> ProfileManifestEntry | None:
         for e in self.entries:
@@ -125,7 +133,9 @@ def manifest_to_ecosystem_plan(manifest: ProfileManifest) -> EcosystemPlan:
 
 
 def to_json(manifest: ProfileManifest) -> dict:
+    target = {name: value for name in TARGET_FIELDS if (value := getattr(manifest, name))}
     return {
+        **target,
         "profile_name": manifest.profile_name,
         "sdk_commit_sha": manifest.sdk_commit_sha,
         "entries": [
@@ -153,6 +163,15 @@ def from_json(data: dict) -> ProfileManifest:
     sdk_commit_sha = data.get("sdk_commit_sha")
     if sdk_commit_sha is not None and not re.fullmatch(r"[0-9a-f]{40}", str(sdk_commit_sha)):
         raise ProfileManifestError("sdk_commit_sha must be a full 40-character commit hash")
+    target = {name: data.get(name) for name in TARGET_FIELDS}
+    if target["platform"] is not None and target["platform"] not in platforms.names():
+        raise ProfileManifestError(f"platform must be one of: {', '.join(platforms.names())}")
+    if target["base_image_url"] is not None and not re.fullmatch(r"https://[^\s]+", str(target["base_image_url"])):
+        raise ProfileManifestError("base_image_url must be an https:// address")
+    if target["base_image_sha256"] is not None and not re.fullmatch(r"[0-9a-f]{64}", str(target["base_image_sha256"])):
+        raise ProfileManifestError("base_image_sha256 must be 64 lower-case hexadecimal characters")
+    if (target["base_image_url"] is None) != (target["base_image_sha256"] is None):
+        raise ProfileManifestError("base_image_url and base_image_sha256 go together")
     entries = []
     for raw in raw_entries:
         try:
@@ -180,7 +199,7 @@ def from_json(data: dict) -> ProfileManifest:
             )
         except KeyError as exc:
             raise ProfileManifestError(f"malformed profile manifest entry: missing {exc}") from exc
-    return ProfileManifest(profile_name=profile_name, entries=tuple(entries), sdk_commit_sha=sdk_commit_sha)
+    return ProfileManifest(profile_name=profile_name, entries=tuple(entries), sdk_commit_sha=sdk_commit_sha, **target)
 
 
 def save_profile_manifest(manifest: ProfileManifest, path: Path) -> None:
@@ -229,7 +248,7 @@ def record_build_result(manifest: ProfileManifest, installed: tuple[str, ...]) -
         replace(e, content_hash=hashes[e.name]) if e.name in hashes else e
         for e in manifest.entries
     )
-    return ProfileManifest(profile_name=manifest.profile_name, entries=updated, sdk_commit_sha=manifest.sdk_commit_sha)
+    return replace(manifest, entries=updated)
 
 
 @dataclass(frozen=True)
@@ -357,7 +376,7 @@ def refreeze_selected(frozen: ProfileManifest, live: EcosystemPlan, names: set[s
             )
         )
     updated.sort(key=lambda e: e.name.casefold())
-    return ProfileManifest(profile_name=frozen.profile_name, entries=tuple(updated), sdk_commit_sha=frozen.sdk_commit_sha)
+    return replace(frozen, entries=tuple(updated))
 
 
 def set_required_resources(manifest: ProfileManifest, name: str, required_resources: tuple[str, ...]) -> ProfileManifest:
@@ -379,4 +398,4 @@ def set_required_resources(manifest: ProfileManifest, name: str, required_resour
         replace(e, required_resources=tuple(required_resources)) if e.name == name else e
         for e in manifest.entries
     )
-    return ProfileManifest(profile_name=manifest.profile_name, entries=updated, sdk_commit_sha=manifest.sdk_commit_sha)
+    return replace(manifest, entries=updated)

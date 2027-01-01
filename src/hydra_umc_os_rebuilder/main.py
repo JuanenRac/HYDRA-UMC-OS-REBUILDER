@@ -195,7 +195,28 @@ def _platform_base(args: argparse.Namespace) -> tuple[BaseImageSource, tuple[tup
     return BaseImageSource(label=declaration["label"], url=url, sha256=digest), tuple(tuple(c) for c in platforms.platform_plan(config)["commands"])
 
 
+def _apply_profile_target(args: argparse.Namespace, manifest) -> None:
+    """The platform and the base image recorded in the profile are the ones built: an option that says otherwise stops the build."""
+    from .image_builder import KNOWN_BASE_IMAGES
+
+    for name in ("platform", "base_image_url", "base_image_sha256"):
+        recorded, given = getattr(manifest, name), getattr(args, name, None)
+        if recorded and given and given != recorded:
+            raise platforms.PlatformError(f"--{name.replace('_', '-')} differs from what the profile {manifest.profile_name} records: freeze another profile to change it")
+        if recorded:
+            setattr(args, name, recorded)
+    known = KNOWN_BASE_IMAGES[0]
+    if manifest.platform == platforms.DEFAULT_PLATFORM and (manifest.base_image_url, manifest.base_image_sha256) == (known.url, known.sha256):
+        args.base_image_url = args.base_image_sha256 = None
+
+
 def _cmd_profile_freeze(args: argparse.Namespace) -> int:
+    try:
+        source, _commands = _platform_base(args)
+        config = build_config.load_config(getattr(args, "config", None))
+    except (build_config.BuildConfigError, platforms.PlatformError) as error:
+        print(f"PROFILE_FREEZE_FAILED error={error}", file=sys.stderr)
+        return 1
     plan = fetch_ecosystem_plan(owner=args.owner)
     try:
         sdk_sha = _fetch_commit_sha(args.owner, "HYDRA-UMC-SDK", "main", token=None)
@@ -204,6 +225,7 @@ def _cmd_profile_freeze(args: argparse.Namespace) -> int:
     if sdk_sha is None:
         print("WARNING: could not resolve the SDK commit; images built from this profile will use the SDK default branch", file=sys.stderr)
     manifest = freeze_profile(replace(plan, sdk_commit_sha=sdk_sha), profile_name=args.name)
+    manifest = replace(manifest, platform=getattr(args, "platform", None) or config["platform"]["name"], base_image_url=source.url, base_image_sha256=source.sha256)
     save_profile_manifest(manifest, Path(args.out))
     print(f"PROFILE_FROZEN name={manifest.profile_name} out={args.out} projects={len(manifest)}")
     return 0
@@ -318,6 +340,7 @@ def _cmd_profile_build(args: argparse.Namespace) -> int:
         return 1
     plan = manifest_to_ecosystem_plan(manifest)
     try:
+        _apply_profile_target(args, manifest)
         source, platform_commands = _platform_base(args)
         layout = _partition_layout(args)
     except (build_config.BuildConfigError, platforms.PlatformError) as error:
@@ -475,6 +498,7 @@ def build_parser() -> argparse.ArgumentParser:
     freeze_parser = sub.add_parser("profile-freeze", help="freeze the current live ecosystem plan into a named, persisted profile manifest")
     freeze_parser.add_argument("--name", required=True, help="profile name, e.g. 'cm5-production'")
     freeze_parser.add_argument("--out", required=True, help="path to write the profile manifest JSON to")
+    _add_platform_options(freeze_parser)
 
     diff_parser = sub.add_parser("profile-diff", help="compare a frozen profile manifest against the current live ecosystem")
     diff_parser.add_argument("--manifest", required=True, help="path to an existing profile manifest JSON")

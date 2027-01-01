@@ -130,6 +130,12 @@ def check_build_preflight(
     for tool in needed:
         if shutil.which(tool) is None:
             return PlatformCheck(False, f"required tool not found on PATH: {tool}")
+    if grow_mb > 0:
+        # the new space is a hole at first, but the installation fills it
+        try:
+            _require_free_space(work_dir, grow_mb * 1024 * 1024, f"the {grow_mb} MiB added to the image")
+        except ImageBuildError as exc:
+            return PlatformCheck(False, str(exc))
     cached = work_dir / Path(source.url).name
     if not cached.is_file():
         download_size = _remote_content_length(source.url)
@@ -930,6 +936,28 @@ def _real_home_directories(rootfs_mount: Path) -> list[Path]:
 _BOOT_SECRET_FILES = ("firstrun.sh", "wpa_supplicant.conf", "userconf.txt", "userconf", "custom.toml", "user-data", "network-config")
 
 
+# Files of a home directory that hold a token or a password of the person who wrote them.
+_CREDENTIAL_FILES = (".netrc", ".git-credentials", ".config/gh/hosts.yml", ".npmrc")
+
+
+def _scan_identity_and_credentials(rootfs_mount: Path) -> list[str]:
+    """What must not be the same on every card made from a published image: the identity of the machine, and the credentials of whoever built it."""
+    findings = [f"{key}: a private SSH host key (every card would share it)" for key in sorted((rootfs_mount / "etc" / "ssh").glob("ssh_host_*_key"))]
+    machine_id = rootfs_mount / "etc" / "machine-id"
+    if machine_id.is_file() and machine_id.read_text(encoding="utf-8", errors="replace").strip() not in ("", "uninitialized"):
+        findings.append(f"{machine_id}: a machine identifier (every card would share it)")
+    for home in _real_home_directories(rootfs_mount):
+        for name in _CREDENTIAL_FILES:
+            candidate = home / name
+            if not candidate.is_file():
+                continue
+            # an .npmrc is only settings unless it carries a token or a password
+            if name == ".npmrc" and not re.search(r"_auth|_password", candidate.read_text(encoding="utf-8", errors="replace")):
+                continue
+            findings.append(f"{candidate}: a file with credentials")
+    return findings
+
+
 def _scan_public_image_extras(rootfs_mount: Path, boot_mount: Path | None) -> list[str]:
     """The extra checks of an image meant to be distributed: the boot partition and the installed projects."""
     findings: list[str] = []
@@ -1009,6 +1037,7 @@ def scan_for_leaked_secrets(
     # An image meant to be distributed is also checked on its boot partition and in the installed projects.
     if public_image:
         findings.extend(_scan_public_image_extras(rootfs_mount, boot_mount))
+        findings.extend(_scan_identity_and_credentials(rootfs_mount))
 
     return findings
 

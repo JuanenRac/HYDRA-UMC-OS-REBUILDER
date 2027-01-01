@@ -731,7 +731,7 @@ ApplicationWindow {
                                 GameButton {
                                     text: ui("remote_preset_cm5"); Layout.fillWidth: true
                                     accent: window.remotePreset === "cm5" ? window.cyan : "#1a3040"
-                                    onClicked: { window.remotePreset = "cm5"; remoteHostField.text = "192.168.0.180"; remoteUsernameField.text = "hydra-umc"; window.remoteAuthMethod = "key" }
+                                    onClicked: { window.remotePreset = "cm5"; window.remoteAuthMethod = "key" }
                                 }
                                 GameButton {
                                     text: ui("remote_preset_custom"); Layout.fillWidth: true
@@ -749,10 +749,10 @@ ApplicationWindow {
                         }
                         RowLayout {
                             Layout.fillWidth: true; spacing: 6
-                            GameField { id: remoteHostField; Layout.fillWidth: true; placeholderText: ui("lbl_remote_host"); Component.onCompleted: if (window.remotePreset === "cm5") text = "192.168.0.180" }
+                            GameField { id: remoteHostField; Layout.fillWidth: true; placeholderText: ui("lbl_remote_host") }
                             GameField { id: remotePortField; Layout.preferredWidth: 60; text: "22" }
                         }
-                        GameField { id: remoteUsernameField; Layout.fillWidth: true; placeholderText: ui("lbl_remote_username"); Component.onCompleted: if (window.remotePreset === "cm5") text = "hydra-umc" }
+                        GameField { id: remoteUsernameField; Layout.fillWidth: true; placeholderText: ui("lbl_remote_username") }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
