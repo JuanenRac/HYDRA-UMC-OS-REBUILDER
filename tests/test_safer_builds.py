@@ -145,6 +145,7 @@ def test_replacing_the_golden_image_never_writes_over_the_one_in_use(tmp_path: P
     raw = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
     private = tmp_path / "key"
     private.write_text(raw.hex(), encoding="utf-8")
+    private.chmod(0o600)  # a key that others can read is refused
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
     store = tmp_path / "store"
     _register(tmp_path, "cm5.img", "first", "1.0.0", str(private))
