@@ -42,6 +42,10 @@ do_wifi_ssid_passphrase` already knows how to configure whichever backend
 the target image actually uses, so this tool never needs to special-case
 that itself.
 
+## What the first boot leaves behind
+
+Every step of `firstrun.sh` adds a line to `hydra-firstboot.log` on the boot partition (`ok <step>` or `FAILED(<status>) <step>`), which any computer can read from the card. It holds step names and results, never values. An installer that fails is tried up to three times in that boot; it is not tried again at a later boot.
+
 ## Password hashing
 
 `firstboot_config.hash_password()` uses

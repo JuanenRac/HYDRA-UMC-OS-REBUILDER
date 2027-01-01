@@ -2,7 +2,20 @@
 
 ## [Unreleased]
 
-- The README files in the eight languages state the current number of automated tests, 498.
+- The README files in the eight languages state the current number of automated tests, 520.
+- The signed build (`profile-build`) takes the same platform, options-file and corpus options as `build-image`.
+- The window has a field for the extra space of the image and shows the fingerprint field with password authentication too.
+- The first boot writes what each step did to `hydra-firstboot.log` on the boot partition and tries a failing installer three times.
+
+### Fixed
+
+- **An output that exists or is a device is never written** unless `--overwrite` is given for a file; the image takes its place with a rename.
+- **The build scripts get a `/dev` without the disks of the machine,** and an environment without passwords or tokens.
+- **A remote image is downloaded with its checksum and manifest,** checked before it replaces anything; after a failed download it stays on the remote host.
+- **A Wi-Fi password that cannot work is refused;** a network without password is chosen with `--wifi-open`.
+- **`--run-installer` alone is applied,** and the window and the command line write `cmdline-append.txt` together with `firstrun.sh`, readable by their owner only.
+- **Replacing the golden image never writes over the one in use,** and a cut leaves one that verifies.
+- **On Linux the file chosen in a dialog keeps its leading slash.**
 
 ## [0.4.3] - Window builds work and the remote clean-up is safe
 

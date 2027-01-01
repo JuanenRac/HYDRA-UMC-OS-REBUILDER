@@ -16,7 +16,9 @@ from it (`profile-build`), so the remote installs exactly the commits that were 
 """
 from __future__ import annotations
 
+import hashlib
 import os
+from pathlib import Path
 import re
 import shlex
 
@@ -94,3 +96,34 @@ rm -rf --one-file-system -- "$d"
 def cleanup_command(path: str) -> str:
     """The command that removes the work folder `path` on the remote host; it says `CLEANUP=...` when it keeps it."""
     return f"sudo -n sh -c {shlex.quote(_CLEANUP_SCRIPT)} sh {shlex.quote(path)}"
+
+
+class RemoteDownloadError(RuntimeError):
+    """The finished image could not be brought from the remote host whole. What was here before is untouched, and the remote folder is kept."""
+
+
+def download_image(sftp, remote_image: str, local_image: Path) -> None:
+    """The image with its `.sha256` and `.manifest.json`: each arrives as `.part`, the image is checked against the checksum, and only then do they take
+    their names."""
+    names = (("", local_image), (".sha256", local_image.with_name(local_image.name + ".sha256")), (".manifest.json", local_image.with_name(local_image.name + ".manifest.json")))
+    parts = {suffix: path.with_name(path.name + ".part") for suffix, path in names}
+    local_image.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        for suffix, part in parts.items():
+            sftp.get(remote_image + suffix, str(part))
+            if suffix in ("", ".manifest.json"):
+                os.chmod(part, 0o600)  # the image may carry the first-boot secrets
+        expected = parts[".sha256"].read_text(encoding="utf-8").split()
+        digest = hashlib.sha256()
+        with parts[""].open("rb") as handle:
+            while chunk := handle.read(1 << 20):
+                digest.update(chunk)
+        if not expected or expected[0].lower() != digest.hexdigest():
+            raise RemoteDownloadError("the downloaded image does not match its SHA-256")
+        # the checksum names the file as it was called over there
+        parts[".sha256"].write_text(f"{digest.hexdigest()}  {local_image.name}\n", encoding="utf-8")
+        for suffix, path in names:
+            os.replace(parts[suffix], path)
+    finally:
+        for part in parts.values():
+            part.unlink(missing_ok=True)

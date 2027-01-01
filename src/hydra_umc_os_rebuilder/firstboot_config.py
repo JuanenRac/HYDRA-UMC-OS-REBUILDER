@@ -24,8 +24,10 @@
 # =============================================================================
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 class FirstBootConfigError(ValueError):
@@ -47,6 +49,11 @@ class WifiConfig:
     psk: str  # WPA2 passphrase, plaintext in - hashed/quoted only at script-generation time
     country: str = ""  # no default: the regulatory domain of the radio must be chosen by whoever builds the image
     hidden: bool = False
+    open: bool = False  # a network without password, chosen on purpose
+
+
+# a WPA passphrase (8 to 63 printable ASCII characters) or the key itself (64 hexadecimal characters)
+_PASSPHRASE_RE = re.compile(r"[ -~]{8,63}|[0-9a-fA-F]{64}")
 
 
 @dataclass(frozen=True)
@@ -117,6 +124,11 @@ def _validate(config: FirstBootConfig) -> None:
             raise FirstBootConfigError("the Wi-Fi country code is required (two letters, for example ES): there is no default, because it sets the radio rules of the country where the machine will be")
         if not _COUNTRY_RE.fullmatch(config.wifi.country):
             raise FirstBootConfigError(f"invalid Wi-Fi country code: {config.wifi.country!r}")
+        if config.wifi.open and config.wifi.psk:
+            raise FirstBootConfigError("an open Wi-Fi network was asked for and a password was given: use one of the two")
+        if not config.wifi.open and not _PASSPHRASE_RE.fullmatch(config.wifi.psk):
+            # the password is not repeated: this text ends in logs
+            raise FirstBootConfigError("the Wi-Fi password must have 8 to 63 characters (or be 64 hexadecimal characters); for a network without password use --wifi-open")
     if not config.enable_ssh and config.username is None and not config.acknowledge_no_remote_access:
         # "cambiar identidad o acceso remoto debe preservar un
         # procedimiento de recuperacion; no dejar al operador fuera del
@@ -181,27 +193,36 @@ def build_firstrun_script(config: FirstBootConfig) -> str:
     Raspberry Pi OS image), ending by deleting itself and restoring
     `cmdline.txt` before the normal boot continues."""
     _validate(config)
-    lines = ["#!/bin/bash", "set +e", ""]
+    lines = [
+        "#!/bin/bash",
+        "set +e",
+        "",
+        "# Every step and its result, on the boot partition: the one part of the card another computer can read. No value is written, only names and results.",
+        "BOOT=/boot/firmware; [ -d \"$BOOT\" ] || BOOT=/boot",
+        "LOG=\"$BOOT/hydra-firstboot.log\"; FAILED=0",
+        'note() { if [ "$1" -eq 0 ]; then echo "ok $2" >> "$LOG"; else echo "FAILED($1) $2" >> "$LOG"; FAILED=1; fi; }',
+        "",
+    ]
 
     if config.hostname:
-        lines.append(f"raspi-config nonint do_hostname {_sh_quote(config.hostname)}")
+        lines.append(f"raspi-config nonint do_hostname {_sh_quote(config.hostname)}; note $? hostname")
     if config.locale:
-        lines.append(f"raspi-config nonint do_change_locale {_sh_quote(config.locale)}")
+        lines.append(f"raspi-config nonint do_change_locale {_sh_quote(config.locale)}; note $? locale")
     if config.keyboard_layout:
-        lines.append(f"raspi-config nonint do_configure_keyboard {_sh_quote(config.keyboard_layout)}")
+        lines.append(f"raspi-config nonint do_configure_keyboard {_sh_quote(config.keyboard_layout)}; note $? keyboard")
     if config.timezone:
-        lines.append(f"raspi-config nonint do_change_timezone {_sh_quote(config.timezone)}")
+        lines.append(f"raspi-config nonint do_change_timezone {_sh_quote(config.timezone)}; note $? timezone")
     if config.enable_ssh:
         # raspi-config's own inverted boolean convention for do_ssh: 0 means
         # enable/yes, 1 means disable/no - a well-known, deliberate quirk of
         # its own nonint interface, not a bug in this generator.
-        lines.append("raspi-config nonint do_ssh 0")
+        lines.append("raspi-config nonint do_ssh 0; note $? ssh")
     if config.wifi is not None:
-        lines.append(f"raspi-config nonint do_wifi_country {_sh_quote(config.wifi.country)}")
+        lines.append(f"raspi-config nonint do_wifi_country {_sh_quote(config.wifi.country)}; note $? wifi-country")
         hidden_flag = "1" if config.wifi.hidden else "0"
         lines.append(
             f"raspi-config nonint do_wifi_ssid_passphrase {_sh_quote(config.wifi.ssid)} "
-            f"{_sh_quote(config.wifi.psk)} {hidden_flag} 1"
+            f"{_sh_quote(config.wifi.psk)} {hidden_flag} 1; note $? wifi"
         )
 
     if config.username and config.password:
@@ -238,6 +259,7 @@ def build_firstrun_script(config: FirstBootConfig) -> str:
             f"        groupmod -n {_sh_quote(config.username)} \"$FIRSTUSER\"",
             "    fi",
             "fi",
+            f"id -u {_sh_quote(config.username)} >/dev/null 2>&1; note $? account",
         ]
         if config.ssh_authorized_key:
             lines += [
@@ -246,15 +268,30 @@ def build_firstrun_script(config: FirstBootConfig) -> str:
                 f"echo {_sh_quote(config.ssh_authorized_key)} >> \"/home/{config.username}/.ssh/authorized_keys\"",
                 f"chmod 600 \"/home/{config.username}/.ssh/authorized_keys\"",
                 f"chown {_sh_quote(config.username)}:{_sh_quote(config.username)} \"/home/{config.username}/.ssh/authorized_keys\"",
+                "note $? ssh-key",
             ]
 
     if config.run_installers:
-        lines += ["", "# Installers of HYDRA-UMC-OS the operator asked to run on the first boot (one failing does not stop the next)."]
+        lines += [
+            "",
+            "# Installers of HYDRA-UMC-OS the operator asked to run on the first boot: each is tried up to three times, and one failing does not stop the next.",
+            "run_installer() {",
+            "  local name=$1 try status=1",
+            "  for try in 1 2 3; do",
+            f"    {INSTALLER_DIRECTORY}/$name --apply; status=$?",
+            '    [ "$status" -eq 0 ] && break',
+            '    echo "installer $name failed (try $try of 3)" >&2',
+            "    sleep 20",
+            "  done",
+            '  note "$status" "$name"',
+            "}",
+        ]
         for name in config.run_installers:
-            lines.append(f"{INSTALLER_DIRECTORY}/{name} --apply || echo \"installer {name} failed\" >&2")
+            lines.append(f"run_installer {name}")
 
     lines += [
         "",
+        'if [ "$FAILED" -eq 0 ]; then echo "first boot: every step done" >> "$LOG"; else echo "first boot: some steps FAILED, see the lines above" >> "$LOG"; fi',
         "rm -f /boot/firmware/firstrun.sh /boot/firstrun.sh",
         "sed -i 's| systemd.run=[^ ]*||' /boot/firmware/cmdline.txt /boot/cmdline.txt 2>/dev/null",
         "sed -i 's| systemd.run_success_action=[^ ]*||' /boot/firmware/cmdline.txt /boot/cmdline.txt 2>/dev/null",
@@ -321,3 +358,16 @@ class BootPartitionPatch:
 
 def build_boot_partition_patch(config: FirstBootConfig) -> BootPartitionPatch:
     return BootPartitionPatch(firstrun_sh=build_firstrun_script(config))
+
+
+def write_boot_files(patch: BootPartitionPatch, out_dir: Path) -> Path:
+    """`firstrun.sh` and the text that makes the system run it (`cmdline-append.txt`), for the command line and the window alike. Readable by their owner
+    only: the script holds the Wi-Fi password in clear (on the FAT boot partition the mode has no effect)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    script = out_dir / patch.firstrun_path
+    for path, content in ((script, patch.firstrun_sh), (out_dir / "cmdline-append.txt", patch.cmdline_append)):
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+        os.chmod(path, 0o600)
+    return script

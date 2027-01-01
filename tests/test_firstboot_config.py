@@ -116,7 +116,7 @@ def test_shell_metacharacters_in_values_cannot_break_out_of_quotes() -> None:
     # (_sh_quote) is the only thing standing between this and a real shell
     # injection in a script that runs as root on first boot.
     hostile_ssid = "x'; rm -rf / #"
-    script = build_firstrun_script(FirstBootConfig(wifi=WifiConfig(ssid=hostile_ssid, psk="x", country="US")))
+    script = build_firstrun_script(FirstBootConfig(wifi=WifiConfig(ssid=hostile_ssid, psk="xxxxxxxx", country="US")))
     # The hostile SSID must appear ONLY as a single properly-escaped shell
     # word (each embedded ' closed and reopened around a literal \') - a
     # real shell parses this whole run as one inert string argument, never

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,11 @@ def _read_record(store: Path, raw: bytes | None = None) -> dict[str, Any]:
     return data
 
 
+def _flush(path: Path) -> None:
+    with path.open("rb+") as handle:
+        os.fsync(handle.fileno())
+
+
 def register(image: Path, store: Path, version: str, commit: str, private_key: str, *, replace: bool = False) -> Path:
     """Copy `image` into `store`, write golden.json (the hash is read from the file) and sign it. Returns the record path."""
     if not image.is_file():
@@ -72,12 +78,28 @@ def register(image: Path, store: Path, version: str, commit: str, private_key: s
     key = ed25519.Ed25519PrivateKey.from_private_bytes(_read_private_key(private_key))  # fails before anything is written
     store.mkdir(parents=True, exist_ok=True)
     target = store / image.name
+    if previous and previous.get("image") == image.name and image.resolve() != target.resolve():
+        target = store / f"{version}-{image.name}"  # the image in use is never written over
     if image.resolve() != target.resolve():
-        shutil.copyfile(image, target)
-    data = {"format": FORMAT, "image": image.name, "size": target.stat().st_size, "sha256": file_sha256(target), "version": version, "commit": commit}
-    record.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    (store / (RECORD + ".sig")).write_text(key.sign(_message(record)).hex() + "\n", encoding="utf-8")
-    if previous and previous.get("image") != image.name:
+        partial = store / (target.name + ".partial")
+        try:
+            shutil.copyfile(image, partial)
+            if file_sha256(partial) != file_sha256(image):
+                raise GoldenError(f"the copy of {image.name} does not match the file")
+            _flush(partial)
+            os.replace(partial, target)
+        finally:
+            partial.unlink(missing_ok=True)
+    data = {"format": FORMAT, "image": target.name, "size": target.stat().st_size, "sha256": file_sha256(target), "version": version, "commit": commit}
+    # record and signature are written beside the ones in use and swapped at the end; `verify` accepts the new signature if the swap was cut between the two
+    new_record, new_signature = store / (RECORD + ".new"), store / (RECORD + ".sig.new")
+    new_record.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    new_signature.write_text(key.sign(_message(record, new_record.read_bytes())).hex() + "\n", encoding="utf-8")
+    _flush(new_record)
+    _flush(new_signature)
+    os.replace(new_record, record)
+    os.replace(new_signature, store / (RECORD + ".sig"))
+    if previous and previous.get("image") != target.name:
         old = store / Path(str(previous["image"])).name
         if old.is_file():
             old.unlink()
@@ -98,11 +120,17 @@ def verify(store: Path, trusted_public_key: str, *, minimum_version: str = "") -
     if not sig.is_file():
         raise GoldenError(f"{RECORD} has no signature file ({sig.name})")
     ed25519, invalid = _ed25519()
-    try:
-        signature = bytes.fromhex(sig.read_text(encoding="utf-8").strip())
-        ed25519.Ed25519PublicKey.from_public_bytes(_read_hex_key(trusted_public_key, "trusted public key")).verify(signature, _message(record, raw))
-    except (ValueError, ProfileSigningError, invalid) as error:
-        raise GoldenError(f"the signature of {RECORD} does not verify against the trusted key: {error}") from error
+    candidates = [path for path in (sig, store / (RECORD + ".sig.new")) if path.is_file()]
+    problem: Exception | None = None
+    for candidate in candidates:
+        try:
+            signature = bytes.fromhex(candidate.read_text(encoding="utf-8").strip())
+            ed25519.Ed25519PublicKey.from_public_bytes(_read_hex_key(trusted_public_key, "trusted public key")).verify(signature, _message(record, raw))
+            break
+        except (ValueError, ProfileSigningError, invalid) as error:
+            problem = problem or error
+    else:
+        raise GoldenError(f"the signature of {RECORD} does not verify against the trusted key: {problem}") from problem
     name = str(data.get("image", ""))
     image = store / name
     if not name or Path(name).name != name or not image.is_file():
