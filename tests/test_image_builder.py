@@ -711,10 +711,10 @@ def test_build_image_stopping_mid_install_still_cleans_up_and_never_promotes(
     # back (in reverse order) before the rootfs itself was unmounted.
     heads = [" ".join(call[:3]) for call in run_calls]
     first_clone = next(i for i, call in enumerate(run_calls) if call[:2] == ["git", "clone"])
-    for wanted in ("mount -t proc", "mount -t sysfs", "mount --bind /dev", "mount --bind /dev/pts"):
+    for wanted in ("mount -t proc", "mount -t sysfs", "mount --bind /dev/null", "mount -t devpts"):
         assert any(head.startswith(wanted) for head in heads[:first_clone]), wanted
     unmounts = [call[1] for call in run_calls if call[0] == "umount"]
-    assert [Path(u).name for u in unmounts] == ["pts", "dev", "sys", "proc"]
+    assert [Path(u).name for u in unmounts] == ["shm", "pts", "tty", "urandom", "random", "full", "zero", "null", "dev", "sys", "proc"]
 
 
 def test_build_image_stopping_on_a_real_subprocess_failure_also_cleans_up_and_never_promotes(

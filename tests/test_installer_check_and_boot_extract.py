@@ -120,11 +120,8 @@ def test_a_missing_project_makes_the_whole_tree_fail(tmp_path: Path) -> None:
 def test_the_first_boot_runs_no_installer_unless_asked() -> None:
     assert "install_" not in build_firstrun_script(FirstBootConfig())
     script = build_firstrun_script(FirstBootConfig(run_installers=("install_server.sh", "install_twin.sh")))
-    lines = [line for line in script.splitlines() if "--apply" in line]
-    assert lines == [
-        '/opt/hydra-umc/src/HYDRA-UMC-OS/provisioning/install_server.sh --apply || echo "installer install_server.sh failed" >&2',
-        '/opt/hydra-umc/src/HYDRA-UMC-OS/provisioning/install_twin.sh --apply || echo "installer install_twin.sh failed" >&2',
-    ]
+    assert [line for line in script.splitlines() if line.startswith("run_installer ")] == ["run_installer install_server.sh", "run_installer install_twin.sh"]
+    assert "    /opt/hydra-umc/src/HYDRA-UMC-OS/provisioning/$name --apply; status=$?" in script.splitlines()
     assert script.index("install_server.sh") < script.index("rm -f /boot/firmware/firstrun.sh")
 
 

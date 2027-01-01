@@ -31,7 +31,7 @@ from .firstboot_config import FirstBootConfig, WifiConfig
 from .ssh_hostkeys import HostKeyStore, make_policy
 from . import profile_signing
 from .image_builder import DEFAULT_PROJECT_TIMEOUT_SECONDS, UNSIGNED_PHASE, BuildProgress, check_build_platform
-from .remote_install import cleanup_command, remote_install_requirement, stale_work_dirs
+from .remote_install import cleanup_command, download_image, remote_install_requirement, stale_work_dirs
 
 # Matches the real "[phase] detail" lines the remote build's own CLI
 # progress() printer emits (main.py's _cmd_build_image) - see
@@ -378,6 +378,7 @@ class RebuilderBridge(QObject):
         output_path = options.get("outputPath") or ""
         firstboot = self._firstboot_config_from_options(options)
         public_image = bool(options.get("publicImage"))
+        grow_mb = grow_mb_from_options(options)
 
         def worker() -> None:
             from .image_builder import KNOWN_BASE_IMAGES, ImageBuildError, build_image
@@ -396,6 +397,7 @@ class RebuilderBridge(QObject):
                     output_path=out_path,
                     progress=progress,
                     public_image=public_image,
+                    grow_mb=grow_mb,
                 )
                 self._buildResult.emit(result.ok, result.error or "", result.output_path)
             except ImageBuildError as exc:
@@ -646,6 +648,8 @@ class RebuilderBridge(QObject):
                     f"--out {shlex.quote(remote_img)} --work-dir {shlex.quote(remote_work)} "
                     f"--project-timeout-seconds {project_timeout_seconds!r}"
                 )
+                if grow_mb_from_options(options):
+                    cli += f" --grow-mb {grow_mb_from_options(options)}"
                 # The window sends a profile it has just frozen, which nobody signed; buildImage() only gets here when unsigned builds
                 # are allowed on this computer, and that choice has to be said to the remote host, whose environment does not have it.
                 if profile_signing.unsigned_allowed():
@@ -684,9 +688,11 @@ class RebuilderBridge(QObject):
                 emit_line(i18n.text(self._lang, "lbl_build_remote_downloading"))
                 sftp = client.open_sftp()
                 try:
-                    local_out = Path(output_path)
-                    local_out.parent.mkdir(parents=True, exist_ok=True)
-                    sftp.get(remote_img, str(local_out))
+                    download_image(sftp, remote_img, Path(output_path))
+                except Exception:
+                    emit_line(i18n.text(self._lang, "lbl_build_remote_kept", path=remote_tmp))
+                    remote_tmp = ""  # an hour of work stays over there to be fetched again
+                    raise
                 finally:
                     sftp.close()
 
@@ -749,7 +755,7 @@ class RebuilderBridge(QObject):
         keyboard: str,
         locale: str,
     ) -> str:
-        from .firstboot_config import FirstBootConfigError, build_boot_partition_patch
+        from .firstboot_config import FirstBootConfigError, build_boot_partition_patch, write_boot_files
 
         wifi = WifiConfig(ssid=wifiSsid, psk=wifiPassword, country=wifiCountry or "") if wifiSsid else None
         config = FirstBootConfig(
@@ -766,11 +772,22 @@ class RebuilderBridge(QObject):
             patch = build_boot_partition_patch(config)
         except FirstBootConfigError as exc:
             return f"error: {exc}"
-        out = Path(outDir)
-        out.mkdir(parents=True, exist_ok=True)
-        script_path = out / patch.firstrun_path
-        script_path.write_text(patch.firstrun_sh, encoding="utf-8", newline="\n")
-        return f"ok: {script_path}"
+        try:
+            script_path = write_boot_files(patch, Path(outDir))
+        except OSError as exc:
+            return f"error: {exc}"
+        return f"ok: {script_path}\n{i18n.text(self._lang, 'lbl_config_cmdline_step')}"
+
+    @Slot(QUrl, result=str)
+    def localPath(self, url: QUrl) -> str:
+        """The file a dialog chose, as a path of this system (text surgery on the address loses the first slash on Linux)."""
+        return url.toLocalFile()
+
+
+def grow_mb_from_options(options: dict) -> int:
+    """The extra size of the window, in MiB: 0 when the field is empty or is not a whole number."""
+    value = str(options.get("growMb") or "").strip()
+    return int(value) if value.isdigit() and len(value) <= 7 else 0
 
 
 def run_gui() -> int:

@@ -108,7 +108,7 @@ def test_config_writes_the_first_boot_script_and_the_command_line_addition(tmp_p
     assert "from-the-environment" not in text  # only a hash of the password may be written
     assert "\r" not in text
     if sys.platform != "win32":
-        assert stat.S_IMODE(script.stat().st_mode) == 0o755
+        assert stat.S_IMODE(script.stat().st_mode) == 0o600
 
 
 def test_config_with_wifi_carries_the_network_and_the_country(tmp_path, monkeypatch, capsys) -> None:

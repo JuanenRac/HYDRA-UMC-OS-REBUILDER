@@ -32,14 +32,15 @@ def _env(tmp_path: Path, fail_on: str | None = None):
 def test_the_pseudo_file_systems_are_mounted_in_order_and_unmounted_in_reverse(tmp_path: Path) -> None:
     env, rootfs, calls = _env(tmp_path)
     env.mount()
-    assert [c[:3] for c in calls] == [
-        ("mount", "-t", "proc"), ("mount", "-t", "sysfs"),
-        ("mount", "--bind", "/dev"), ("mount", "--make-rslave", str(rootfs / "dev")),
-        ("mount", "--bind", "/dev/pts"), ("mount", "--make-rslave", str(rootfs / "dev" / "pts")),
-    ]
+    mounted = [c[-1] for c in calls if c[0] == "mount"]
+    assert [Path(m).name for m in mounted] == ["proc", "sys", "dev", "null", "zero", "full", "random", "urandom", "tty", "pts", "shm"]
+    # the /dev of the machine is never handed in: a tmpfs, the six character devices by name, its own pts and shm
+    assert ("mount", "--bind", "/dev", str(rootfs / "dev")) not in calls
+    assert sorted(c[2] for c in calls if c[:2] == ("mount", "--bind")) == ["/dev/full", "/dev/null", "/dev/random", "/dev/tty", "/dev/urandom", "/dev/zero"]
+    assert ("ln", "-sfn", "pts/ptmx", str(rootfs / "dev" / "ptmx")) in calls
     calls.clear()
     assert env.unmount() == []
-    assert [Path(c[1]).name for c in calls] == ["pts", "dev", "sys", "proc"]
+    assert [Path(c[1]).name for c in calls] == ["shm", "pts", "tty", "urandom", "random", "full", "zero", "null", "dev", "sys", "proc"]
     assert env.unmount() == []  # nothing left to do the second time
 
 
@@ -88,7 +89,7 @@ def test_a_failing_unmount_is_reported_not_raised(tmp_path: Path) -> None:
     env.mount()
     env._run = lambda *command, **_k: (_ for _ in ()).throw(subprocess.CalledProcessError(32, command))  # type: ignore[attr-defined]
     problems = env.unmount()
-    assert len(problems) == 4 and all("failed" in p for p in problems)
+    assert len(problems) == 11 and all("failed" in p for p in problems)
 
 
 def test_a_host_without_resolv_conf_is_refused_before_anything_is_mounted(tmp_path: Path) -> None:

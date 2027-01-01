@@ -477,11 +477,21 @@ class ChrootEnvironment:
         self._do("mount", *command, str(target))
         self._mounted.append(target)
 
-    def _bind_slave(self, source: str, target: Path) -> None:
-        target.mkdir(parents=True, exist_ok=True)
-        self._do("mount", "--bind", source, str(target))
-        self._mounted.append(target)
-        self._do("mount", "--make-rslave", str(target))
+    # What the chroot gets of the devices of the machine. The build scripts of every project run here as root: they get no disk.
+    DEVICE_NODES = ("null", "zero", "full", "random", "urandom", "tty")
+
+    def _mount_dev(self) -> None:
+        dev = self.rootfs / "dev"
+        self._mount("-t", "tmpfs", "-o", "mode=755,nosuid", "tmpfs", target=dev)
+        for name in self.DEVICE_NODES:
+            node = dev / name
+            node.touch()
+            self._do("mount", "--bind", f"/dev/{name}", str(node))
+            self._mounted.append(node)
+        self._mount("-t", "devpts", "-o", "newinstance,ptmxmode=0666,mode=0620", "devpts", target=dev / "pts")
+        self._mount("-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", target=dev / "shm")
+        for target, link in (("pts/ptmx", "ptmx"), ("/proc/self/fd", "fd"), ("/proc/self/fd/0", "stdin"), ("/proc/self/fd/1", "stdout"), ("/proc/self/fd/2", "stderr")):
+            self._do("ln", "-sfn", target, str(dev / link))
 
     def mount(self) -> None:
         """Mounts everything; on a failure undoes what was done and raises ImageBuildError."""
@@ -489,8 +499,7 @@ class ChrootEnvironment:
             self._install_resolv_conf()
             self._mount("-t", "proc", "proc", target=self.rootfs / "proc")
             self._mount("-t", "sysfs", "sysfs", target=self.rootfs / "sys")
-            self._bind_slave("/dev", self.rootfs / "dev")
-            self._bind_slave("/dev/pts", self.rootfs / "dev" / "pts")
+            self._mount_dev()
         except (subprocess.CalledProcessError, OSError) as exc:
             problems = self.unmount()
             detail = f" (and then: {'; '.join(problems)})" if problems else ""
@@ -546,6 +555,41 @@ UNSIGNED_WARNING = (
 )
 
 
+def output_refusal(output_path: Path, *, compress: bool, overwrite: bool) -> str:
+    """Why the finished image may not be written there, or "". A disk (`/dev/sdX`) or anything else that is not a plain file is never written, and a
+    file that exists is replaced only when `overwrite` was asked for."""
+    targets = [output_path, output_path.with_name(output_path.name + ".xz")] if compress else [output_path]
+    for target in targets:
+        if os.path.splitdrive(os.path.abspath(target))[1].replace(os.sep, "/").startswith("/dev/"):
+            return f"{target} is a device: the image is written to a file, and flashed to a disk by you afterwards"
+        if not os.path.lexists(target):
+            continue
+        if target.is_symlink() or not target.is_file():
+            return f"{target} exists and is not a plain file: choose another output"
+        if not overwrite:
+            return f"{target} exists already: choose another output, or ask to overwrite it (--overwrite)"
+    return ""
+
+
+def promote_image(raw_image: Path, output_path: Path) -> None:
+    """The finished image arrives under a temporary name beside the output and takes it with a rename: a cut or a full disk leaves what was there."""
+    partial = output_path.with_name(output_path.name + ".partial")
+    partial.unlink(missing_ok=True)
+    try:
+        shutil.move(str(raw_image), str(partial))
+        os.replace(partial, output_path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def restrict_to_owner(path: Path) -> None:
+    """0600 for an image that carries the first-boot secrets. A build run with sudo gives the file to the person who asked for it, who has to read it."""
+    uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
+    if uid.isdigit() and gid.isdigit() and hasattr(os, "chown"):
+        os.chown(path, int(uid), int(gid))
+    os.chmod(path, 0o600)
+
+
 def build_image(
     *,
     source: BaseImageSource,
@@ -563,6 +607,7 @@ def build_image(
     platform_commands: tuple[tuple[str, ...], ...] = (),
     layout: PartitionLayout = DEFAULT_LAYOUT,
     signed_plan: bool = False,
+    overwrite: bool = False,
 ) -> BuildResult:
     """The real end-to-end pipeline. `progress`, if given, is called with a
     BuildProgress at each real phase transition - never a fake percentage,
@@ -589,6 +634,9 @@ def build_image(
             ok=False,
             error="a public image cannot carry a first-boot configuration (firstrun.sh holds the Wi-Fi password and the account hash): build it without one",
         )
+    refusal = output_refusal(output_path, compress=compress, overwrite=overwrite)
+    if refusal:
+        return BuildResult(ok=False, error=refusal)
     verified_corpus = None
     if corpus_bundle is not None:
         # A documentation corpus goes into the image only if the release signature verifies against the trusted public key; this runs before anything is downloaded or mounted.
@@ -744,7 +792,7 @@ def build_image(
             report("platform", f"{len(platform_commands)} command(s) of the platform")
             for platform_command in platform_commands:
                 try:
-                    _run("chroot", str(rootfs_mount), "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", *platform_command, timeout=project_timeout_seconds)
+                    _run("chroot", str(rootfs_mount), "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", *platform_command, timeout=project_timeout_seconds, env=chroot_environment())
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
                     install_error = f"the platform command {' '.join(platform_command)!r}: {exc}"
                     break
@@ -836,13 +884,20 @@ def build_image(
 
     report("finalize", str(output_path))
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(raw_image), str(output_path))
+    refusal = output_refusal(output_path, compress=False, overwrite=overwrite)  # an hour later: what is there now counts
+    if refusal:
+        return BuildResult(ok=False, error=f"the image was NOT promoted: {refusal}", installed=tuple(installed))
+    if firstboot is not None:
+        restrict_to_owner(raw_image)
+    promote_image(raw_image, output_path)
     try:
         uncompressed_digest = None
         if compress:
             report("compress", output_path.name)
             uncompressed_digest = _file_sha256(output_path)
             output_path = compress_image(output_path)
+            if firstboot is not None:
+                restrict_to_owner(output_path)
         write_image_sidecars(output_path, tuple(installed), base_image=source, uncompressed_sha256=uncompressed_digest)
     except (OSError, subprocess.CalledProcessError) as exc:
         return BuildResult(
@@ -1089,6 +1144,17 @@ def _ensure_sdk_importable(target: Path, rootfs_mount: Path, *, timeout_seconds:
     return True
 
 
+# What a build script inside the image inherits from this computer. A list of what passes, not of what is hidden: the passwords of the first boot, the token
+# of GitHub and whatever else the shell holds stay outside.
+CHROOT_ENVIRONMENT = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+
+
+def chroot_environment(environ=None) -> dict[str, str]:
+    source = os.environ if environ is None else environ
+    kept = {name: source[name] for name in CHROOT_ENVIRONMENT if name in source}
+    return {**kept, "HOME": "/root", "HYDRA_UMC_CI": "1"}
+
+
 def _install_one_project(entry, rootfs_mount: Path, *, timeout_seconds: float | None = None, sdk_commit_sha: str | None = None) -> str:
     """Clone `entry`'s own repository at its own real, immutable pinned
     commit and run its own `build.sh` chrooted into the target rootfs -
@@ -1130,7 +1196,7 @@ def _install_one_project(entry, rootfs_mount: Path, *, timeout_seconds: float | 
     relative = build_script.relative_to(rootfs_mount)
     _run(
         "chroot", str(rootfs_mount), "/bin/bash", f"/{relative.as_posix()}",
-        timeout=timeout_seconds, env={**os.environ, "HYDRA_UMC_CI": "1"},
+        timeout=timeout_seconds, env=chroot_environment(),
     )
     # (P1 - closing
     # this project's own documented "real, separate future work" gap): this

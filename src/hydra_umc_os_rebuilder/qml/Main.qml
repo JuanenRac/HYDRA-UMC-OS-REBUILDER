@@ -304,14 +304,14 @@ ApplicationWindow {
         title: ui("lbl_output_path")
         fileMode: FileDialog.SaveFile
         nameFilters: ["Disk image (*.img)"]
-        onAccepted: outputPathField.text = selectedFile.toString().replace("file:///", "")
+        onAccepted: outputPathField.text = backend.localPath(selectedFile)
     }
 
     FileDialog {
         id: remoteKeyDialog
         title: ui("lbl_remote_key_path")
         fileMode: FileDialog.OpenFile
-        onAccepted: remoteKeyPathField.text = selectedFile.toString().replace("file:///", "")
+        onAccepted: remoteKeyPathField.text = backend.localPath(selectedFile)
     }
 
     // First-Boot Config, in its own dialog (not a tab) -
@@ -768,13 +768,14 @@ ApplicationWindow {
                                 GameField { id: remoteKeyPathField; Layout.fillWidth: true; placeholderText: ui("lbl_remote_key_path") }
                                 GameButton { text: ui("browse_button"); accent: "#265c89"; onClicked: remoteKeyDialog.open() }
                             }
-                            LabelText { text: ui("lbl_remote_host_fingerprint"); color: window.textMuted; font.pixelSize: 10; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                            GameField { id: remoteFingerprintField; Layout.fillWidth: true; placeholderText: "SHA256:..." }
                             GameField { id: remoteKeyPassphraseField; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: ui("lbl_remote_key_passphrase") }
                         }
                         GameField { id: remotePasswordField; visible: window.remoteAuthMethod === "password"; Layout.fillWidth: true; echoMode: TextInput.Password; placeholderText: ui("lbl_remote_password") }
+                        LabelText { text: ui("lbl_remote_host_fingerprint"); color: window.textMuted; font.pixelSize: 10; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                        GameField { id: remoteFingerprintField; Layout.fillWidth: true; placeholderText: "SHA256:..." }
                     }
 
+                    GameField { id: growMbField; Layout.fillWidth: true; placeholderText: ui("lbl_grow_mb"); inputMethodHints: Qt.ImhDigitsOnly }
                     GameCheck { id: publicImageCheck; text: ui("lbl_public_image"); checked: false; Layout.fillWidth: true }
                     RowLayout {
                         Layout.fillWidth: true
@@ -790,7 +791,7 @@ ApplicationWindow {
                         onClicked: {
                             var opts = {
                                 target: window.buildTarget,
-                                outputPath: outputPathField.text, publicImage: publicImageCheck.checked,
+                                outputPath: outputPathField.text, publicImage: publicImageCheck.checked, growMb: growMbField.text,
                                 hostname: hostnameField.text, fbUsername: usernameField.text, fbPassword: passwordField.text,
                                 enableSsh: sshCheck.checked, wifiSsid: wifiSsidField.text, wifiPassword: wifiPasswordField.text,
                                 wifiCountry: wifiCountryField.text, timezone: timezoneField.text, keyboard: keyboardField.text

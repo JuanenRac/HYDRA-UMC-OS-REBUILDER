@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 from . import __version__, build_config, extra_commands, platforms
 from .corpus_delivery import CORPUS_PUBKEY_ENV
 from .ecosystem_plan import _fetch_commit_sha, fetch_ecosystem_plan, plan_summary_lines
-from .firstboot_config import FirstBootConfig, WifiConfig, build_boot_partition_patch
+from .firstboot_config import FirstBootConfig, WifiConfig, build_boot_partition_patch, write_boot_files
 from .image_builder import DEFAULT_PROJECT_TIMEOUT_SECONDS
 
 if TYPE_CHECKING:
@@ -68,11 +68,16 @@ def _cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_config(args: argparse.Namespace) -> int:
+def firstboot_from_args(args: argparse.Namespace, *, always: bool = False) -> FirstBootConfig | None:
+    """The first-boot configuration of the three commands that take one; None when no option of it was given."""
     wifi = None
     if args.wifi_ssid:
-        wifi = WifiConfig(ssid=args.wifi_ssid, psk=args.wifi_password or "", country=args.wifi_country or "", hidden=args.wifi_hidden)
-    config = FirstBootConfig(
+        wifi = WifiConfig(ssid=args.wifi_ssid, psk=args.wifi_password or "", country=args.wifi_country or "", hidden=args.wifi_hidden,
+                          open=getattr(args, "wifi_open", False))
+    installers = tuple(getattr(args, "run_installer", None) or ())
+    if not always and not any([args.hostname, args.username, args.password, wifi, args.timezone, args.keyboard, args.locale, args.no_ssh, args.ssh_key, installers]):
+        return None
+    return FirstBootConfig(
         hostname=args.hostname,
         username=args.username,
         password=args.password,
@@ -83,15 +88,16 @@ def _cmd_config(args: argparse.Namespace) -> int:
         keyboard_layout=args.keyboard,
         locale=args.locale,
         acknowledge_no_remote_access=args.acknowledge_no_remote_access,
-        run_installers=tuple(getattr(args, "run_installer", None) or ()),
+        run_installers=installers,
     )
+
+
+def _cmd_config(args: argparse.Namespace) -> int:
+    config = firstboot_from_args(args, always=True)
+    assert config is not None  # always=True builds one
     patch = build_boot_partition_patch(config)
     out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    script_path = out_dir / patch.firstrun_path
-    script_path.write_text(patch.firstrun_sh, encoding="utf-8", newline="\n")
-    script_path.chmod(0o755)
-    (out_dir / "cmdline-append.txt").write_text(patch.cmdline_append, encoding="utf-8")
+    script_path = write_boot_files(patch, out_dir)
     print(f"CONFIG_WRITTEN out={out_dir} firstrun={script_path.name}")
     return 0
 
@@ -132,24 +138,7 @@ def _cmd_build_image(args: argparse.Namespace) -> int:
     # operator configured. `--hostname`/`--username`/... are all optional
     # (matching `config`'s own behavior) - omit every one and this stays
     # `firstboot=None`, an image with no first-boot customisation at all.
-    wifi = None
-    if args.wifi_ssid:
-        wifi = WifiConfig(ssid=args.wifi_ssid, psk=args.wifi_password or "", country=args.wifi_country or "", hidden=args.wifi_hidden)
-    firstboot = None
-    if any([args.hostname, args.username, args.password, wifi, args.timezone, args.keyboard, args.locale, args.no_ssh, args.ssh_key]):
-        firstboot = FirstBootConfig(
-            hostname=args.hostname,
-            username=args.username,
-            password=args.password,
-            enable_ssh=not args.no_ssh,
-            ssh_authorized_key=args.ssh_key,
-            wifi=wifi,
-            timezone=args.timezone,
-            keyboard_layout=args.keyboard,
-            locale=args.locale,
-            acknowledge_no_remote_access=args.acknowledge_no_remote_access,
-            run_installers=tuple(getattr(args, "run_installer", None) or ()),
-        )
+    firstboot = firstboot_from_args(args)
 
     def progress(update) -> None:
         print(f"[{update.phase}] {update.detail}")
@@ -165,6 +154,7 @@ def _cmd_build_image(args: argparse.Namespace) -> int:
         grow_mb=args.grow_mb,
         public_image=args.public_image,
         compress=args.compress,
+        overwrite=args.overwrite,
         corpus_bundle=Path(args.corpus_bundle) if args.corpus_bundle else None,
         corpus_public_key=args.corpus_public_key or os.environ.get(CORPUS_PUBKEY_ENV) or None,
         platform_commands=platform_commands,
@@ -327,28 +317,14 @@ def _cmd_profile_build(args: argparse.Namespace) -> int:
         print(f"BUILD_BLOCKED reason={error}", file=sys.stderr)
         return 1
     plan = manifest_to_ecosystem_plan(manifest)
-    from .image_builder import KNOWN_BASE_IMAGES
+    try:
+        source, platform_commands = _platform_base(args)
+        layout = _partition_layout(args)
+    except (build_config.BuildConfigError, platforms.PlatformError) as error:
+        print(f"BUILD_BLOCKED reason={error}", file=sys.stderr)
+        return 1
 
-    source = KNOWN_BASE_IMAGES[0]
-
-    wifi = None
-    if args.wifi_ssid:
-        wifi = WifiConfig(ssid=args.wifi_ssid, psk=args.wifi_password or "", country=args.wifi_country or "", hidden=args.wifi_hidden)
-    firstboot = None
-    if any([args.hostname, args.username, args.password, wifi, args.timezone, args.keyboard, args.locale, args.no_ssh, args.ssh_key]):
-        firstboot = FirstBootConfig(
-            hostname=args.hostname,
-            username=args.username,
-            password=args.password,
-            enable_ssh=not args.no_ssh,
-            ssh_authorized_key=args.ssh_key,
-            wifi=wifi,
-            timezone=args.timezone,
-            keyboard_layout=args.keyboard,
-            locale=args.locale,
-            acknowledge_no_remote_access=args.acknowledge_no_remote_access,
-            run_installers=tuple(getattr(args, "run_installer", None) or ()),
-        )
+    firstboot = firstboot_from_args(args)
 
     def progress(update) -> None:
         print(f"[{update.phase}] {update.detail}")
@@ -364,7 +340,12 @@ def _cmd_profile_build(args: argparse.Namespace) -> int:
         grow_mb=args.grow_mb,
         public_image=args.public_image,
         compress=args.compress,
+        overwrite=args.overwrite,
         signed_plan=signed is not None,
+        corpus_bundle=Path(args.corpus_bundle) if args.corpus_bundle else None,
+        corpus_public_key=args.corpus_public_key or os.environ.get(CORPUS_PUBKEY_ENV) or None,
+        platform_commands=platform_commands,
+        layout=layout,
     )
     if not result.ok:
         print(f"BUILD_FAILED error={result.error}", file=sys.stderr)
@@ -382,6 +363,28 @@ def _cmd_profile_build(args: argparse.Namespace) -> int:
         save_profile_manifest(built_manifest, manifest_path)
     print(f"BUILD_OK output={result.output_path} installed={','.join(result.installed)}")
     return 0
+
+
+def _add_platform_options(command: argparse.ArgumentParser) -> None:
+    """The options that choose what the image is built for: the same for build-image and profile-build."""
+    command.add_argument("--config", help=f"options file (else {build_config.CONFIG_ENV}); its platform section chooses the platform")
+    command.add_argument("--platform", choices=platforms.names(), help="build for this platform (default: the one of the configuration, cm5)")
+    command.add_argument("--base-image-url", help="for a platform other than cm5: where the base image is (its source is described by build-plan --platform)")
+    command.add_argument("--base-image-sha256", help="for a platform other than cm5: the SHA-256 of that image, 64 lower-case hexadecimal characters (required)")
+
+
+def _add_corpus_options(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--corpus-bundle",
+        default=None,
+        help="put a signed documentation corpus in the image: corpus-<release>.json with its .sha256 and .sig next to it; the signature is verified against "
+        "--corpus-public-key before anything is downloaded, and an unsigned, altered or foreign-signed corpus stops the build; off unless given",
+    )
+    command.add_argument(
+        "--corpus-public-key",
+        default=None,
+        help="the public key of the release signature (64 hexadecimal characters, or a file with them); or set HYDRA_UMC_OS_REBUILDER_CORPUS_PUBKEY",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -407,6 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
     config_parser.add_argument("--wifi-password")
     config_parser.add_argument("--wifi-country", default=None, help="two-letter Wi-Fi country code (required with --wifi-ssid; there is no default)")
     config_parser.add_argument("--wifi-hidden", action="store_true")
+    config_parser.add_argument("--wifi-open", action="store_true", help="the Wi-Fi network has no password (without this, a missing password is an error)")
     config_parser.add_argument("--timezone")
     config_parser.add_argument("--keyboard")
     config_parser.add_argument("--locale")
@@ -418,10 +422,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="bench mode: build from the plan of the repositories, which no signature checks (or set HYDRA_UMC_OS_REBUILDER_ALLOW_UNSIGNED=1); off by default",
     )
     build_parser_cmd.add_argument("--out", required=True, help="output .img path")
-    build_parser_cmd.add_argument("--config", help=f"options file (else {build_config.CONFIG_ENV}); its platform section chooses the platform")
-    build_parser_cmd.add_argument("--platform", choices=platforms.names(), help="build for this platform (default: the one of the configuration, cm5)")
-    build_parser_cmd.add_argument("--base-image-url", help="for a platform other than cm5: where the base image is (its source is described by build-plan --platform)")
-    build_parser_cmd.add_argument("--base-image-sha256", help="for a platform other than cm5: the SHA-256 of that image, 64 lower-case hexadecimal characters (required)")
+    _add_platform_options(build_parser_cmd)
     build_parser_cmd.add_argument("--work-dir", default="work", help="scratch directory for the download/mount/build steps")
     # Same real first-boot flags as the `config` subcommand above - all
     # optional, all threaded straight into the actual build (see
@@ -437,6 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     build_parser_cmd.add_argument("--wifi-password")
     build_parser_cmd.add_argument("--wifi-country", default=None, help="two-letter Wi-Fi country code (required with --wifi-ssid; there is no default)")
     build_parser_cmd.add_argument("--wifi-hidden", action="store_true")
+    build_parser_cmd.add_argument("--wifi-open", action="store_true", help="the Wi-Fi network has no password (without this, a missing password is an error)")
     build_parser_cmd.add_argument("--timezone")
     build_parser_cmd.add_argument("--keyboard")
     build_parser_cmd.add_argument("--locale")
@@ -454,6 +456,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="make the image this many MiB larger and grow its root partition and file system before the projects are installed "
         "(default 0: the size of the base image)",
     )
+    build_parser_cmd.add_argument("--overwrite", action="store_true", help="replace --out when it is an existing file (a device is never written)")
     build_parser_cmd.add_argument(
         "--compress",
         action="store_true",
@@ -465,17 +468,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="build an image meant to be distributed: refuse a first-boot configuration and also scan the boot partition and "
         "the installed projects (.env files, generated data) for credentials; off by default",
     )
-    build_parser_cmd.add_argument(
-        "--corpus-bundle",
-        default=None,
-        help="put a signed documentation corpus in the image: corpus-<release>.json with its .sha256 and .sig next to it; the signature is verified against "
-        "--corpus-public-key before anything is downloaded, and an unsigned, altered or foreign-signed corpus stops the build; off unless given",
-    )
-    build_parser_cmd.add_argument(
-        "--corpus-public-key",
-        default=None,
-        help="the public key of the release signature (64 hexadecimal characters, or a file with them); or set HYDRA_UMC_OS_REBUILDER_CORPUS_PUBKEY",
-    )
+    _add_corpus_options(build_parser_cmd)
 
     # freeze/diff/update/build a named, persisted, tested combination
     # of components - see profile_manifest.py's own module docstring.
@@ -522,6 +515,8 @@ def build_parser() -> argparse.ArgumentParser:
     profile_build_parser = sub.add_parser("profile-build", help="build a real .img from EXACTLY a frozen profile manifest (Linux/root only)")
     profile_build_parser.add_argument("--manifest", required=True, help="path to an existing profile manifest JSON")
     profile_build_parser.add_argument("--out", required=True, help="output .img path")
+    _add_platform_options(profile_build_parser)
+    _add_corpus_options(profile_build_parser)
     profile_build_parser.add_argument("--work-dir", default="work", help="scratch directory for the download/mount/build steps")
     profile_build_parser.add_argument("--hostname")
     profile_build_parser.add_argument("--username")
@@ -534,6 +529,7 @@ def build_parser() -> argparse.ArgumentParser:
     profile_build_parser.add_argument("--wifi-password")
     profile_build_parser.add_argument("--wifi-country", default=None, help="two-letter Wi-Fi country code (required with --wifi-ssid; there is no default)")
     profile_build_parser.add_argument("--wifi-hidden", action="store_true")
+    profile_build_parser.add_argument("--wifi-open", action="store_true", help="the Wi-Fi network has no password (without this, a missing password is an error)")
     profile_build_parser.add_argument("--timezone")
     profile_build_parser.add_argument("--keyboard")
     profile_build_parser.add_argument("--locale")
@@ -565,6 +561,7 @@ def build_parser() -> argparse.ArgumentParser:
     profile_build_parser.add_argument(
         "--trusted-key", help="the public key (64 hexadecimal characters) or a file holding it; else HYDRA_UMC_OS_REBUILDER_PROFILE_PUBKEY"
     )
+    profile_build_parser.add_argument("--overwrite", action="store_true", help="replace --out when it is an existing file (a device is never written)")
     profile_build_parser.add_argument(
         "--compress",
         action="store_true",
@@ -614,12 +611,12 @@ def apply_secret_sources(args: argparse.Namespace, environ: dict[str, str] | Non
             args.password = data["password"]
         if data.get("wifiPassword") and not args.wifi_password:
             args.wifi_password = data["wifiPassword"]
-    import os
-
     source = os.environ if environ is None else environ
     for attribute, variable in FIRST_BOOT_VARIABLES.items():
         if not getattr(args, attribute, None) and source.get(variable):
             setattr(args, attribute, source[variable])
+    for variable in FIRST_BOOT_VARIABLES.values():
+        source.pop(variable, None)  # read once: nothing this command starts inherits them
 
 
 REFUSAL_TEXT = (

@@ -48,7 +48,7 @@ hydra-umc-os-rebuilder --cli config --out ./boot \
 
 The two passwords come from those variables or, with `--secrets-stdin`, from a JSON object on standard input. `--password` and `--wifi-password` on the command line are refused (a command line is visible to every user of the machine) unless the options file sets `secrets.allow_password_argument` to `true`.
 
-Only `--out` is required; every other field is optional and independently
+Only `--out` is required. A Wi-Fi network needs a password of 8 to 63 characters (or 64 hexadecimal characters), or `--wifi-open` for a network without one. Two files are written, `firstrun.sh` and `cmdline-append.txt`, readable by their owner only; the text of the second goes at the end of the line of `cmdline.txt`. Every other field is optional and independently
 skipped when absent (no hostname change, no user created, no Wi-Fi
 configured, SSH enabled by default unless `--no-ssh` is given).
 
@@ -84,6 +84,8 @@ Accepts the same optional `--hostname`/`--username`/`--password`/
 `--no-ssh`/`--acknowledge-no-remote-access`/`--ssh-key`/`--wifi-*`/
 `--timezone`/`--keyboard`/`--locale` flags as `config` above, threaded
 straight into the real build.
+
+`--out` is never a device and never replaces an existing file unless `--overwrite` is given. The build scripts inside the image get their own `/dev` (no disk of the machine) and only `PATH`, the language, the terminal, the time zone and the proxy variables of the environment. An image with a first-boot configuration is readable by its owner only (the person who ran `sudo`).
 
 ## `profile-freeze` / `profile-diff` / `profile-update` / `profile-set-required-resources` / `profile-build`
 
@@ -136,6 +138,8 @@ module a project's own `build.sh` silently stopped producing, before an
 incomplete image is ever promoted.
 
 ## Files written next to a finished image
+
+`profile-build` takes `--platform`, `--config`, `--base-image-url`, `--base-image-sha256`, `--corpus-bundle` and `--corpus-public-key` like `build-image`; the platform is not recorded inside the signed profile.
 
 A successful `build-image` or `profile-build` writes two files beside the image, named after it:
 
