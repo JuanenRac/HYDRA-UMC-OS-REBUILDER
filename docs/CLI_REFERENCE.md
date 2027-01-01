@@ -95,6 +95,11 @@ These five commands let a candidate combination be pinned, inspected,
 curated and built from without ever silently picking up whatever
 "latest" has become since it was frozen.
 
+`profile-freeze` also records the platform and the base image (with its
+SHA-256), chosen with the same `--platform`, `--config`,
+`--base-image-url` and `--base-image-sha256` as `build-image`. A signed
+profile covers them, and `profile-build` stops if an option differs.
+
 ```
 # Pin the current live ecosystem plan into a named, persisted manifest
 hydra-umc-os-rebuilder --cli profile-freeze --name cm5-production --out profiles/cm5-production.json

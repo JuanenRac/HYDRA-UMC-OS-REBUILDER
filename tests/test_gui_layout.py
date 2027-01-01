@@ -70,3 +70,11 @@ def test_every_column_holds_its_controls_in_every_language(tmp_path: Path, monke
     finally:
         root.close()
     assert not found, "\n".join(found)
+
+
+def test_the_window_carries_no_address_or_account_of_a_particular_machine() -> None:
+    import re
+    from pathlib import Path
+
+    qml = (Path(__file__).resolve().parents[1] / "src" / "hydra_umc_os_rebuilder" / "qml" / "Main.qml").read_text(encoding="utf-8")
+    assert not re.search(r"\b(?:192\.168|10\.\d+)\.\d+\.\d+\b", qml)

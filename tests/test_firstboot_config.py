@@ -5,11 +5,15 @@
 # =============================================================================
 from __future__ import annotations
 
+import shutil
+import subprocess
+
 import pytest
 
 from hydra_umc_os_rebuilder.firstboot_config import (
     FirstBootConfig,
     FirstBootConfigError,
+    INSTALLER_DIRECTORY,
     WifiConfig,
     build_firstrun_script,
     cmdline_run_directive,
@@ -204,3 +208,33 @@ def test_recovery_note_describes_the_configured_account() -> None:
 def test_recovery_note_still_validates_the_config_first() -> None:
     with pytest.raises(FirstBootConfigError):
         describe_recovery_procedure(FirstBootConfig(username="hydra_umc"))  # no password
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is needed")
+def test_an_installer_that_fails_on_the_first_boot_is_tried_again_on_the_next_one(tmp_path) -> None:
+    root = tmp_path.as_posix()
+    installers = tmp_path / "installers"
+    installers.mkdir()
+    # fails until the file "network" exists
+    (installers / "install_server.sh").write_bytes(f'#!/usr/bin/env bash\n[ -f "{root}/network" ]\n'.encode())
+    (installers / "install_server.sh").chmod(0o755)
+
+    def on_this_machine(text: str) -> str:
+        for real, fake in (
+            (INSTALLER_DIRECTORY, f"{root}/installers"), ("/var/lib/hydra-umc", f"{root}/lib"), ("/usr/local/sbin", root),
+            ("/etc/systemd/system", root), ("/boot/firmware", root), ("sleep 20", "sleep 0"),
+        ):
+            text = text.replace(real, fake)
+        return "systemctl() { :; }\n" + text
+
+    def run(script: str) -> None:
+        (tmp_path / "run.sh").write_bytes(script.encode())
+        subprocess.run([shutil.which("bash"), f"{root}/run.sh"], check=True, timeout=120, capture_output=True)
+
+    run(on_this_machine(build_firstrun_script(FirstBootConfig(run_installers=("install_server.sh",)))))
+    pending = tmp_path / "lib" / "firstboot-pending"
+    assert pending.read_text().split() == ["install_server.sh"]
+    (tmp_path / "network").write_text("up")
+    run(on_this_machine((tmp_path / "hydra-firstboot-retry").read_text()))
+    assert not pending.exists()
+    assert "ok install_server.sh (on a later boot)" in (tmp_path / "hydra-firstboot.log").read_text()
